@@ -384,6 +384,11 @@ void HandleGacha(APrimalDinoCharacter* dino, nlohmann::json resourceOverrides)
 {
 	if (resourceOverrides.empty() || resourceOverrides == "")
 		return;
+	if (!resourceOverrides.is_object())
+	{
+		Log::GetLog()->error("({} {}) Ignoring GachaResources: expected an object mapping blueprints to quantities", __FILE__, __FUNCTION__);
+		return;
+	}
 
 	struct Gacha_ResourceStruct
 	{
@@ -394,17 +399,33 @@ void HandleGacha(APrimalDinoCharacter* dino, nlohmann::json resourceOverrides)
 	TArray<Gacha_ResourceStruct> overrides;
 	for (auto Iter = resourceOverrides.begin(); Iter != resourceOverrides.end(); ++Iter)
 	{
-		// Runs after the points were taken: skip a bad entry instead of throwing or writing a null class
-		FString resource_blueprint(Iter.key());
-		UClass* resource_class = UVictoryCore::BPLoadClass(resource_blueprint);
-		if (resource_class == nullptr || !Iter.value().is_number())
+		// This runs after payment. Skip invalid quantities and classes before updating the dino's resource list.
+		const auto& quantity = Iter.value();
+		if (!quantity.is_number())
 		{
-			Log::GetLog()->error("({} {}) Skipping GachaResources entry {}: blueprint can't be loaded or amount isn't a number",
+			Log::GetLog()->error("({} {}) Skipping GachaResources entry {}: amount must be a number",
 				__FILE__, __FUNCTION__, Iter.key());
 			continue;
 		}
 
-		overrides.Emplace(Gacha_ResourceStruct{ resource_class, Iter.value().get<float>() });
+		const double amount = quantity.get<double>();
+		if (!(amount >= (std::numeric_limits<float>::lowest)() && amount <= (std::numeric_limits<float>::max)()))
+		{
+			Log::GetLog()->error("({} {}) Skipping GachaResources entry {}: amount is outside the finite float range",
+				__FILE__, __FUNCTION__, Iter.key());
+			continue;
+		}
+
+		const FString resource(Iter.key());
+		UClass* resource_class = UVictoryCore::BPLoadClass(resource);
+		if (resource_class == nullptr)
+		{
+			Log::GetLog()->error("({} {}) Skipping GachaResources entry {}: blueprint could not be loaded",
+				__FILE__, __FUNCTION__, Iter.key());
+			continue;
+		}
+
+		overrides.Emplace(Gacha_ResourceStruct{ resource_class, static_cast<float>(amount) });
 	}
 
 	FProperty* resourceProduction = dino->FindProperty(FName("ResourceProduction", EFindName::FNAME_Find));
