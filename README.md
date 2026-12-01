@@ -22,3 +22,18 @@ This is a maintained fork of [ArkServerApi/ASA-Plugins](https://github.com/ArkSe
 - **1.21:** admin auto-add notifies subscribed plugins, cheaper SQLite commits (WAL with `synchronous=NORMAL`), extending a running timed group adds only the active hours; SQLiteCpp 3.3.3. Database notes are in `Permissions/Configs/notes.txt` (MySQL 8 / MariaDB 11.4+ need TLS enabled on the server).
 
 Both plugins bundle nlohmann/json 3.12.0 and build with Visual Studio 2026 (v145 toolset).
+
+### Building
+
+The projects find AsaApi by a relative path, so clone the [AsaApi fork](https://github.com/bushome/AsaApi) **next to** this repository, as a folder named `AsaApi`:
+
+```
+<any folder>\AsaApi          git clone https://github.com/bushome/AsaApi.git AsaApi
+<any folder>\ASA-Plugins     this repository
+```
+
+1. Build `AsaApi\AsaApi.sln` once (**Release / x64**). The plugins include AsaApi's vcpkg packages (`AsaApi\AsaApi\vcpkg_installed\...`) and link `AsaApi\out_lib\AsaApi.lib`, which that build produces.
+2. Build `Permissions\Permissions.sln` (**Ark / x64**) first: ArkShop links `Permissions\out_lib\Permissions.lib`.
+3. Build `ArkShop\ArkShop.sln` (**Release / x64**).
+
+Ready-made zips are on this fork's [Releases](https://github.com/bushome/ASA-Plugins/releases) page.
