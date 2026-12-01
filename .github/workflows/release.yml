@@ -1,0 +1,131 @@
+name: Release
+
+# Builds ArkShop and Permissions against the AsaApi fork and publishes one zip
+# per plugin. Tag ArkShop-v<version> or Permissions-v<version> (matching the
+# Version in that plugin's PluginInfo.json) to publish that plugin's release;
+# "Run workflow" on the Actions tab builds both zips without publishing.
+
+on:
+  push:
+    tags: [ "ArkShop-v*", "Permissions-v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  API_REPO: bushome/AsaApi
+  API_REF: v2.11-bb.1
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      # Layout: plugins\ and AsaApi\ side by side, so the projects'
+      # $(SolutionDir)..\..\AsaApi paths resolve the same way as on a dev machine.
+      - uses: actions/checkout@v6
+        with:
+          path: plugins
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.API_REPO }}
+          ref: ${{ env.API_REF }}
+          path: AsaApi
+
+      - name: Which plugin
+        id: which
+        run: |
+          $ref = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($ref -notmatch '^(ArkShop|Permissions)-v(.+)$') { throw "Unexpected tag $ref" }
+            $plugin = $Matches[1]; $version = $Matches[2]
+            $info = Get-Content "plugins/$plugin/Configs/PluginInfo.json" -Raw | ConvertFrom-Json
+            if ("$($info.Version)" -ne $version) { throw "Tag $ref does not match $plugin's PluginInfo.json Version $($info.Version)" }
+            "plugins=$plugin" >> $env:GITHUB_OUTPUT
+            "name=$plugin $version" >> $env:GITHUB_OUTPUT
+          } else {
+            "plugins=ArkShop,Permissions" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: vcpkg binary cache
+        uses: actions/cache@v5
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ hashFiles('AsaApi/AsaApi/vcpkg.json', 'AsaApi/AsaApi/vcpkg-configuration.json', 'AsaApi/AsaApi/vcpkg_overlay_ports/**') }}
+          restore-keys: vcpkg-
+
+      - name: Prepare vcpkg
+        run: |
+          New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
+          vcpkg integrate install
+
+      - uses: microsoft/setup-msbuild@v3
+
+      - name: Build AsaApi (headers, AsaApi.lib and its vcpkg includes)
+        run: msbuild AsaApi/AsaApi.sln /m /p:Configuration=Release /p:Platform=x64
+
+      # ArkShop links Permissions.lib, so Permissions is always built.
+      - name: Build Permissions
+        run: msbuild plugins/Permissions/Permissions.sln /m /p:Configuration=Ark /p:Platform=x64
+
+      - name: Build ArkShop
+        if: contains(steps.which.outputs.plugins, 'ArkShop')
+        run: msbuild plugins/ArkShop/ArkShop.sln /m /p:Configuration=Release /p:Platform=x64
+
+      - name: Package
+        id: package
+        run: |
+          $zips = @()
+          foreach ($plugin in '${{ steps.which.outputs.plugins }}'.Split(',')) {
+            $info = Get-Content "plugins/$plugin/Configs/PluginInfo.json" -Raw | ConvertFrom-Json
+            $stage = "stage/$plugin"
+            $dir = "$stage/$plugin"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+
+            switch ($plugin) {
+              'Permissions' {
+                $out = 'plugins/Permissions/x64/Ark'
+                Copy-Item "$out/Permissions.dll", "$out/Permissions.pdb" $dir
+                $dev = "$stage/ONLY FOR DEVELOPERS"
+                New-Item -ItemType Directory -Force $dev | Out-Null
+                Copy-Item plugins/Permissions/out_lib/Permissions.lib $dev
+              }
+              'ArkShop' {
+                $out = 'plugins/ArkShop/x64/Release'
+                Copy-Item "$out/ArkShop.dll", "$out/ArkShop.pdb" $dir
+              }
+            }
+            Get-ChildItem "plugins/$plugin/Configs" -File | Copy-Item -Destination $dir
+
+            $zip = "$plugin-$($info.Version).zip"
+            Compress-Archive -Path "$stage/*" -DestinationPath $zip
+            $zips += $zip
+            Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
+          }
+          "files<<EOF" >> $env:GITHUB_OUTPUT
+          $zips >> $env:GITHUB_OUTPUT
+          "EOF" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: plugins
+          path: ${{ steps.package.outputs.files }}
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.which.outputs.name }}
+          body: |
+            Built against AsaApi ${{ env.API_REF }} (https://github.com/bushome/AsaApi).
+
+            Install: copy the plugin's folder from the zip into `ShooterGame\Binaries\Win64\ArkApi\Plugins`, keeping your own `config.json`. The `ONLY FOR DEVELOPERS` folder (Permissions) holds `Permissions.lib` for building other plugins; don't put it in `Plugins`, or the API will try to load it as a plugin.
+
+            See the [README](https://github.com/bushome/ASA-Plugins#about-this-fork) for what changed and the upstream pull requests.
+          files: ${{ steps.package.outputs.files }}
