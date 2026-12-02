@@ -23,6 +23,10 @@ This is a maintained fork of [ArkServerApi/ASA-Plugins](https://github.com/ArkSe
 
 Both plugins bundle nlohmann/json 3.12.0 and build with Visual Studio 2026 (v145 toolset).
 
+### Testing
+
+How this fork is tested: the test procedure, the game and API builds, every plugin on the test and live servers with its version, the results for each change, and what is not covered. See [TESTING.md](TESTING.md).
+
 ### Building
 
 The projects find AsaApi by a relative path, so clone the [AsaApi fork](https://github.com/bushome/AsaApi) **next to** this repository, as a folder named `AsaApi`:
