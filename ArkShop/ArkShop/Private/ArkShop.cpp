@@ -3,6 +3,7 @@
 
 #include "ArkShop.h"
 #include "Guard.h"
+#include "Registrations.h"
 
 #include <fstream>
 
@@ -31,8 +32,6 @@ DECLARE_HOOK(URCONServer_Init, bool, URCONServer*, FString, int, UShooterCheatMa
 FString closed_store_reason;
 bool store_enabled = true;
 bool plugin_loaded = false;
-bool login_hook_installed = false;
-bool logout_hook_installed = false;
 
 FString ArkShop::SetMapName()
 {
@@ -1077,10 +1076,9 @@ void Load()
 	if (plugin_loaded)
 		return;
 
-	Log::Get().Init("ArkShop");
-
 	try
 	{
+		Log::Get().Init("ArkShop");
 		ReadConfig();
 	}
 	catch (const std::exception& error)
@@ -1125,38 +1123,54 @@ void Load()
 		return;
 	}
 
-	ArkShop::Points::Init();
-	ArkShop::Store::Init();
-	ArkShop::Kits::Init();
-	ArkShop::StoreSell::Init();
-	ArkShop::ExplorerNotes::Init();
-
-	//Discord Functions
-	const auto discord_config = ArkShop::config.value("General", nlohmann::json::object()).value("Discord", nlohmann::json::object());
-
-	ArkShop::discord_enabled = discord_config.value("Enabled", false);
-	ArkShop::discord_sender_name = discord_config.value("SenderName", "");
-	ArkShop::discord_webhook_url = discord_config.value("URL", "").c_str();
-
-	const FString help = ArkShop::GetText("HelpCmd");
-	if (help != AsaApi::Tools::Utf8Decode("No message").c_str())
+	// Everything registered below goes through Registrations, so a failure part-way removes what was added
+	// before it and the plugin stays loaded but inactive.
+	try
 	{
-		AsaApi::GetCommands().AddChatCommand(help, ArkShop::Guard::Wrap<&ShowHelp>);
+		const auto discord_config = ArkShop::config.value("General", nlohmann::json::object()).value("Discord", nlohmann::json::object());
+
+		ArkShop::discord_enabled = discord_config.value("Enabled", false);
+		ArkShop::discord_sender_name = discord_config.value("SenderName", "");
+		ArkShop::discord_webhook_url = discord_config.value("URL", "").c_str();
+
+		ArkShop::Points::Init();
+		ArkShop::Store::Init();
+		ArkShop::Kits::Init();
+		ArkShop::StoreSell::Init();
+		ArkShop::ExplorerNotes::Init();
+
+		const FString help = ArkShop::GetText("HelpCmd");
+		if (help != AsaApi::Tools::Utf8Decode("No message").c_str())
+		{
+			ArkShop::Registrations::Chat(help, ArkShop::Guard::Wrap<&ShowHelp>);
+		}
+
+		ArkShop::Registrations::Hook("AShooterGameMode.HandleNewPlayer_Implementation(AShooterPlayerController*,UPrimalPlayerData*,AShooterCharacter*,bool)", &Hook_AShooterGameMode_HandleNewPlayer, &AShooterGameMode_HandleNewPlayer_original);
+		ArkShop::Registrations::Hook("AShooterGameMode.Logout(AController*)", &Hook_AShooterGameMode_Logout, &AShooterGameMode_Logout_original);
+
+		ArkShop::Registrations::Console("ArkShop.Reload", ArkShop::Guard::Wrap<&ReloadConfig>);
+		ArkShop::Registrations::Rcon("ArkShop.Reload", ArkShop::Guard::Wrap<&ReloadConfigRcon>);
+
+		ArkShop::TimedRewards::Init();
+
+		// Registered last: only a fully loaded plugin should have a messaging manager
+		AsaApi::GetApiUtils().SetMessagingManager<AsaApiUtilsMessagingManager>();
+		plugin_loaded = true;
 	}
-
-	login_hook_installed = AsaApi::GetHooks().SetHook("AShooterGameMode.HandleNewPlayer_Implementation(AShooterPlayerController*,UPrimalPlayerData*,AShooterCharacter*,bool)", &Hook_AShooterGameMode_HandleNewPlayer, &AShooterGameMode_HandleNewPlayer_original);
-	if (!login_hook_installed)
-		throw std::runtime_error("ArkShop login hook could not be installed");
-	logout_hook_installed = AsaApi::GetHooks().SetHook("AShooterGameMode.Logout(AController*)", &Hook_AShooterGameMode_Logout, &AShooterGameMode_Logout_original);
-	if (!logout_hook_installed)
-		throw std::runtime_error("ArkShop logout hook could not be installed");
-
-	AsaApi::GetCommands().AddConsoleCommand("ArkShop.Reload", ArkShop::Guard::Wrap<&ReloadConfig>);
-	AsaApi::GetCommands().AddRconCommand("ArkShop.Reload", ArkShop::Guard::Wrap<&ReloadConfigRcon>);
-
-	// Registered last: only a fully loaded plugin should have a messaging manager
-	AsaApi::GetApiUtils().SetMessagingManager<AsaApiUtilsMessagingManager>();
-	plugin_loaded = true;
+	catch (const std::exception& error)
+	{
+		ArkShop::ExplorerNotes::Unload();
+		ArkShop::Registrations::Clear();
+		ArkShop::database.reset();
+		Log::GetLog()->error("ArkShop failed to start and is inactive: {}", error.what());
+	}
+	catch (...)
+	{
+		ArkShop::ExplorerNotes::Unload();
+		ArkShop::Registrations::Clear();
+		ArkShop::database.reset();
+		Log::GetLog()->error("ArkShop failed to start and is inactive: unknown error");
+	}
 }
 
 void Unload()
@@ -1165,29 +1179,9 @@ void Unload()
 		return;
 
 	plugin_loaded = false;
-
-	const FString help = ArkShop::GetText("HelpCmd");
-	if (help != AsaApi::Tools::Utf8Decode("No message").c_str())
-	{
-		AsaApi::GetCommands().RemoveChatCommand(help);
-	}
-
-	if (login_hook_installed)
-		AsaApi::GetHooks().DisableHook("AShooterGameMode.HandleNewPlayer_Implementation(AShooterPlayerController*,UPrimalPlayerData*,AShooterCharacter*,bool)", &Hook_AShooterGameMode_HandleNewPlayer);
-	if (logout_hook_installed)
-		AsaApi::GetHooks().DisableHook("AShooterGameMode.Logout(AController*)", &Hook_AShooterGameMode_Logout);
-	login_hook_installed = false;
-	logout_hook_installed = false;
-
-	AsaApi::GetCommands().RemoveConsoleCommand("ArkShop.Reload");
-	AsaApi::GetCommands().RemoveRconCommand("ArkShop.Reload");
-
-	ArkShop::Points::Unload();
-	ArkShop::Store::Unload();
-	ArkShop::Kits::Unload();
-
-	ArkShop::StoreSell::Unload();
 	ArkShop::ExplorerNotes::Unload();
+	ArkShop::Registrations::Clear();
+	ArkShop::database.reset();
 }
 
 extern "C" __declspec(dllexport) void Plugin_Init()
@@ -1197,9 +1191,5 @@ extern "C" __declspec(dllexport) void Plugin_Init()
 
 extern "C" __declspec(dllexport) void Plugin_Unload()
 {
-	if (!plugin_loaded)
-		return;
-	AsaApi::GetCommands().RemoveOnTimerCallback("RewardTimer");
 	Unload();
-	ArkShop::database.reset();
 }

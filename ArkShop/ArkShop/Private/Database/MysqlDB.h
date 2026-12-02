@@ -42,6 +42,9 @@ public:
 			// must be verified. ssl_verify alone also turns TLS on.
 			options.ssl_enforce = ssl || ssl_verify;
 			options.ssl_verify_server_cert = ssl_verify;
+			transferOptions_ = options;
+			// A reconnect during a trade would lose the transaction and could leave a later update in autocommit.
+			transferOptions_.autoreconnect = false;
 
 			bool result = db_.open(options);
 			if (!result)
@@ -54,8 +57,6 @@ public:
 				return;
 			}
 
-			ready_ = true;
-
 			db_.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
 				"Id INT NOT NULL AUTO_INCREMENT,"
 				"EosId VARCHAR(50) NOT NULL,"
@@ -63,7 +64,7 @@ public:
 				"Points INT DEFAULT 0,"
 				"TotalSpent INT DEFAULT 0,"
 				"PRIMARY KEY(Id),"
-				"UNIQUE INDEX EosId_UNIQUE (EosId ASC));", table_players_));
+				"UNIQUE INDEX EosId_UNIQUE (EosId ASC)) ENGINE=InnoDB;", table_players_));
 
 			db_.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
 				"Id INT NOT NULL AUTO_INCREMENT,"
@@ -75,6 +76,7 @@ public:
 				"BuyerDate DATETIME DEFAULT CURRENT_TIMESTAMP,"
 				"PRIMARY KEY(Id),"
 				"INDEX idx_eosid (EosId ASC));", table_log_));
+			ready_ = true;
 		}
 		catch (const std::exception& exception)
 		{
@@ -236,6 +238,61 @@ public:
 		}
 	}
 
+	TransferResult TransferPoints(const FString& sender, const FString& recipient, int amount) override
+	{
+		if (amount <= 0 || sender == recipient)
+			return TransferResult::Failed;
+
+		std::lock_guard lock(transferMutex_);
+		try
+		{
+			if (!transferDb_.get_raw_connection() && !transferDb_.open(transferOptions_))
+				throw std::runtime_error("couldn't open the trade database connection");
+
+			transferDb_.query("START TRANSACTION");
+			const auto senderId = sender.ToString();
+			int senderPoints = 0;
+			// Open the player table in the transaction before checking its engine. This holds its metadata lock.
+			if (!QueryValueOn(transferDb_, senderPoints,
+				fmt::format("SELECT Points FROM {} WHERE EosId = ? FOR UPDATE;", table_players_), senderId)
+				|| senderPoints < amount)
+			{
+				transferDb_.query("ROLLBACK");
+				return TransferResult::InsufficientPoints;
+			}
+
+			int transactional = 0;
+			QueryValueOn(transferDb_, transactional,
+				"SELECT COUNT(*) FROM information_schema.TABLES AS t "
+				"JOIN information_schema.ENGINES AS e ON t.ENGINE = e.ENGINE "
+				"WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_NAME = ? AND e.TRANSACTIONS = 'YES';", table_players_);
+			if (transactional != 1)
+				throw std::runtime_error("the ArkShop players table must use a transactional storage engine for trades");
+
+			const auto debited = ExecuteOn(transferDb_, fmt::format(
+				"UPDATE {} SET Points = Points - ?, TotalSpent = COALESCE(TotalSpent, 0) + ? WHERE EosId = ? AND Points >= ?;", table_players_),
+				amount, amount, senderId, amount);
+			const auto credited = ExecuteOn(transferDb_, fmt::format(
+				"UPDATE {} SET Points = Points + ? WHERE EosId = ? AND Points <= ?;", table_players_),
+				amount, recipient.ToString(), (std::numeric_limits<int>::max)() - amount);
+			if (debited != 1 || credited != 1)
+			{
+				transferDb_.query("ROLLBACK");
+				return TransferResult::Failed;
+			}
+
+			transferDb_.query("COMMIT");
+			return TransferResult::Success;
+		}
+		catch (const std::exception& exception)
+		{
+			// Closing rolls back an open transaction and lets the next trade open a fresh session.
+			transferDb_.close();
+			Log::GetLog()->error("ArkShop trade database error: {}", exception.what());
+			return TransferResult::Failed;
+		}
+	}
+
 	/**
 	 * \brief Adds to TotalSpent. A negative amount takes a refund off; never below 0.
 	 */
@@ -308,7 +365,13 @@ private:
 	template <typename... Args>
 	unsigned long long Execute(const std::string& sql, const Args&... args)
 	{
-		daotk::mysql::prepared_stmt stmt(db_, sql);
+		return ExecuteOn(db_, sql, args...);
+	}
+
+	template <typename... Args>
+	static unsigned long long ExecuteOn(daotk::mysql::connection& connection, const std::string& sql, const Args&... args)
+	{
+		daotk::mysql::prepared_stmt stmt(connection, sql);
 		if constexpr (sizeof...(Args) > 0)
 			stmt.bind_param(args...);
 
@@ -326,7 +389,13 @@ private:
 	template <typename T, typename... Args>
 	bool QueryValue(T& out, const std::string& sql, const Args&... args)
 	{
-		daotk::mysql::prepared_stmt stmt(db_, sql);
+		return QueryValueOn(db_, out, sql, args...);
+	}
+
+	template <typename T, typename... Args>
+	static bool QueryValueOn(daotk::mysql::connection& connection, T& out, const std::string& sql, const Args&... args)
+	{
+		daotk::mysql::prepared_stmt stmt(connection, sql);
 		if constexpr (sizeof...(Args) > 0)
 			stmt.bind_param(args...);
 
@@ -349,6 +418,9 @@ private:
 	}
 
 	daotk::mysql::connection db_;
+	daotk::mysql::connect_options transferOptions_;
+	daotk::mysql::connection transferDb_;
+	std::mutex transferMutex_;
 	bool ready_ = false;
 	std::string table_players_;
 	std::string table_log_;

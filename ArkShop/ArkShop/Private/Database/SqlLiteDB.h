@@ -2,6 +2,9 @@
 
 #include "../hdr/sqlite_modern_cpp.h"
 
+#include <limits>
+#include <mutex>
+
 #include <Tools.h>
 
 #include <limits>
@@ -26,6 +29,7 @@ public:
 				"Points integer default 0,"
 				"TotalSpent integer default 0"
 				");";
+			ready_ = true;
 		}
 		catch (const std::exception& exception)
 		{
@@ -33,10 +37,13 @@ public:
 		}
 	}
 
+	bool IsReady() const override { return ready_; }
+
 	bool TryAddNewPlayer(const FString& eos_id) override
 	{
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			std::string eos_id_str = eos_id.ToString();
 			db_ << "INSERT INTO Players (EosId) VALUES (?);" << eos_id_str;
 			return true;
@@ -54,6 +61,7 @@ public:
 
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			std::string eos_id_str = eos_id.ToString();
 			db_ << "SELECT count(1) FROM Players WHERE EosId = ?;" << eos_id_str >> count;
 		}
@@ -70,6 +78,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			std::string kits_config;
 			std::string eos_id_str = eos_id.ToString();
 			db_ << "SELECT Kits FROM Players WHERE EosId = ?;" << eos_id_str >> kits_config;
@@ -90,6 +99,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			std::string eos_id_str = eos_id.ToString();
 			db_ << "UPDATE Players SET Kits = ? WHERE EosId = ?;" << kits_data << eos_id_str;
 			return true;
@@ -105,6 +115,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			db_ << "UPDATE Players SET Kits = \"{}\";";
 			return true;
 		}
@@ -121,6 +132,7 @@ public:
 
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			std::string eos_id_str = eos_id.ToString();
 			db_ << "SELECT Points FROM Players WHERE EosId = ?;" << eos_id_str >> points;
 		}
@@ -136,6 +148,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			std::string eos_id_str = eos_id.ToString();
 			db_ << "UPDATE Players SET Points = ? WHERE EosId = ?;" << amount << eos_id_str;
 		}
@@ -155,6 +168,7 @@ public:
 
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			std::string eos_id_str = eos_id.ToString();
 			bool credited = false;
 			db_ << "UPDATE Players SET Points = Points + ? WHERE EosId = ? AND Points <= ? RETURNING Points;"
@@ -176,6 +190,7 @@ public:
 
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			// One statement checks and takes the points, so servers sharing the database file
 			// can't both pass a separate balance check and go negative
 			std::string eos_id_str = eos_id.ToString();
@@ -196,6 +211,46 @@ public:
 		return true;
 	}
 
+	TransferResult TransferPoints(const FString& sender, const FString& recipient, int amount) override
+	{
+		if (amount <= 0 || sender == recipient)
+			return TransferResult::Failed;
+
+		std::lock_guard lock(dbMutex_);
+		auto* connection = db_.connection().get();
+		try
+		{
+			db_ << "BEGIN IMMEDIATE;";
+			struct RollbackUnlessCommitted
+			{
+				sqlite3* connection;
+				~RollbackUnlessCommitted()
+				{
+					if (!sqlite3_get_autocommit(connection))
+						sqlite3_exec(connection, "ROLLBACK;", nullptr, nullptr, nullptr);
+				}
+			} transaction{connection};
+
+			db_ << "UPDATE Players SET Points = Points - ?, TotalSpent = COALESCE(TotalSpent, 0) + ? WHERE EosId = ? AND Points >= ?;"
+				<< amount << amount << sender.ToString() << amount;
+			if (sqlite3_changes(connection) != 1)
+				return TransferResult::InsufficientPoints;
+
+			db_ << "UPDATE Players SET Points = Points + ? WHERE EosId = ? AND Points <= ?;"
+				<< amount << recipient.ToString() << ((std::numeric_limits<int>::max)() - amount);
+			if (sqlite3_changes(connection) != 1)
+				return TransferResult::Failed;
+
+			db_ << "COMMIT;";
+			return TransferResult::Success;
+		}
+		catch (const std::exception& exception)
+		{
+			Log::GetLog()->error("ArkShop trade database error: {}", exception.what());
+			return TransferResult::Failed;
+		}
+	}
+
 	/**
 	 * \brief Adds to TotalSpent (it used to overwrite it). A negative amount takes a refund off; never below 0.
 	 */
@@ -203,6 +258,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			std::string eos_id_str = eos_id.ToString();
 			const long long change = amount;
 			db_ << "UPDATE Players SET TotalSpent = MAX(TotalSpent + ?, 0) WHERE EosId = ?;" << change << eos_id_str;
@@ -222,6 +278,7 @@ public:
 
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			std::string eos_id_str = eos_id.ToString();
 			db_ << "SELECT TotalSpent FROM Players WHERE EosId = ?;" << eos_id_str >> points;
 		}
@@ -237,6 +294,7 @@ public:
 	{
 		try
 		{
+			std::lock_guard lock(dbMutex_);
 			db_ << "UPDATE Players SET Points = 0;";
 			return true;
 		}
@@ -248,5 +306,7 @@ public:
 	}
 
 private:
+	std::mutex dbMutex_;
 	sqlite::database db_;
+	bool ready_ = false;
 };
