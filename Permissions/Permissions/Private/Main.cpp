@@ -859,6 +859,7 @@ namespace Permissions
 	}
 
 	std::atomic<bool> syncInProgress{ false };
+	std::atomic<bool> syncRetryPending{ false };
 
 	void LogDatabaseSyncFailure(const char* stage, const char* reason) noexcept
 	{
@@ -880,7 +881,8 @@ namespace Permissions
 		} reset;
 		try
 		{
-			database->Init();
+			// A failed read is retried on the next timer tick rather than after a full ClusterSyncTime
+			syncRetryPending.store(!database->Init());
 		}
 		catch (const std::exception& error)
 		{
@@ -895,7 +897,7 @@ namespace Permissions
 	void DatabaseSync()
 	{
 		DrainPermissionNotifications();
-		if (!pool || difftime(time(0), lastDatabaseSyncTime) < SyncFrequency)
+		if (!pool || (!syncRetryPending && difftime(time(0), lastDatabaseSyncTime) < SyncFrequency))
 			return;
 		lastDatabaseSyncTime = time(0);
 
@@ -903,6 +905,7 @@ namespace Permissions
 		bool expected = false;
 		if (!syncInProgress.compare_exchange_strong(expected, true))
 			return;
+		syncRetryPending.store(false);
 		try
 		{
 			pool->push_task(&RunDatabaseSync);
@@ -989,12 +992,8 @@ namespace Permissions
 	{
 		Log::Get().Init("Permission");
 
-		// A missing or broken config.json doesn't stop the plugin: it runs on defaults (SQLite at the default path).
 		if (!ReadConfig())
-		{
-			Log::GetLog()->error("Using default settings");
-			config = nlohmann::json::object();
-		}
+			throw std::runtime_error("Permissions requires a readable, valid config.json");
 
 		SyncFrequency = config.value("ClusterSyncTime", 60);
 		if (SyncFrequency < 20)
