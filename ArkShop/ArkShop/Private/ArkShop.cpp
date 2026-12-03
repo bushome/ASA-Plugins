@@ -857,7 +857,8 @@ bool ArkShop::RunCommands(AShooterPlayerController* player_controller, const std
 {
 	for (const auto& shop_command : commands)
 	{
-		FString command = shop_command.command;
+		FString fcommand = shop_command.command;
+
 		const bool elevate = shop_command.exec_as_admin && !player_controller->bIsAdmin()();
 		struct RestoreAdmin
 		{
@@ -874,7 +875,7 @@ bool ArkShop::RunCommands(AShooterPlayerController* player_controller, const std
 			player_controller->bIsAdmin() = true;
 
 		FString result;
-		player_controller->ConsoleCommand(&result, &command, false);
+		player_controller->ConsoleCommand(&result, &fcommand, false);
 		if (verify && !result.Equals(shop_command.expected_output))
 			return false;
 	}
