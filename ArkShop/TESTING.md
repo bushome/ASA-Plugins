@@ -24,11 +24,13 @@ The Windows Release x64 build succeeded. Ten checks passed with the ASA sale, po
 
 The patched SQLite credit statement was also tested with an in-memory database. It accepts a credit that reaches 2,147,483,647 and rejects a credit above that value or for a missing player. MariaDB uses the same bound in its prepared statement.
 
-## Live ASA retest pending
+## Live ASA retest after the port
 
-Use the existing `test_sale_rollback` entry which exchanges 10 Metal for 2 Ingots and 1 point. With the patched DLL on the test server, set the test player to 2,147,483,647 points and start with 10 Metal and 5 Ingots. Run `/sell test_sale_rollback 1`. Pass condition is a failed-sale message, 10 Metal, 5 Ingots, and an unchanged balance. The shop log should show the rejected point credit, `Items recovered: true`, and `Reward items removed: true`.
+The patched DLL was tested with the same `test_sale_rollback` entry. After `/sell test_sale_rollback 1`, the player reported 10 Metal and 5 Ingots. Chat showed that the sale could not be completed and told the player to check inventory and points before retrying. The live inventory rollback and failure message passed.
 
-Repeat at a normal balance. The successful sale should leave the player with 0 Metal, 7 Ingots, and 1 additional point.
+The ending point balance and shop log were unreported. The expected balance is 2,147,483,647. The expected log entries are `Items recovered: true` and `Reward items removed: true`.
+
+The normal-balance control is pending on the patched DLL. It should leave the player with 0 Metal, 7 Ingots, and 1 additional point.
 
 ## Command reward configuration
 
