@@ -15,11 +15,14 @@ public:
 	{
 		try
 		{
-			db_.exec("PRAGMA journal_mode=WAL;");
-			// With WAL, NORMAL skips the flush to disk on every commit (it flushes at checkpoints instead).
-			// The database can't be corrupted by a crash or power loss; at worst the last few writes are lost.
-			// Group writes run on the game thread, so this keeps a slow disk from stalling the server on each one.
-			db_.exec("PRAGMA synchronous=NORMAL;");
+			if (db_.execAndGet("PRAGMA journal_mode=WAL;").getString() == "wal")
+			{
+				// With WAL, NORMAL skips the flush to disk on every commit (it flushes at checkpoints instead).
+				// The database can't be corrupted by a crash or power loss; at worst the last few writes are lost.
+				// Group writes run on the game thread, so this keeps a slow disk from stalling the server on each one.
+				// Only with WAL: in the default rollback journal mode NORMAL can corrupt the database on power loss.
+				db_.exec("PRAGMA synchronous=NORMAL;");
+			}
 
 			db_.exec("create table if not exists Players ("
 				"Id integer primary key autoincrement not null,"
