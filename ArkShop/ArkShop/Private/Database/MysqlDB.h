@@ -8,6 +8,8 @@
 
 #include "IDatabase.h"
 
+#include <limits>
+
 /**
  * \brief MySQL / MariaDB backend.
  *
@@ -198,8 +200,9 @@ public:
 
 		try
 		{
-			Execute(fmt::format("UPDATE {} SET Points = Points + ? WHERE EosId = ?;", table_players_), amount, eos_id.ToString());
-			return true;
+			const auto changed = Execute(fmt::format("UPDATE {} SET Points = Points + ? WHERE EosId = ? AND Points <= ?;", table_players_),
+				amount, eos_id.ToString(), (std::numeric_limits<int>::max)() - amount);
+			return changed == 1;
 		}
 		catch (const std::exception& exception)
 		{

@@ -91,6 +91,7 @@ namespace ArkShop
 	struct ShopCommand
 	{
 		FString command;
+		FString expected_output;
 		bool exec_as_admin = false;
 		// An entry with "ExplorerNote" or "ExplorerNoteSet" instead of "Command": the notes are unlocked for
 		// the player directly (the GiveExplorerNote cheat doesn't run for non-admin players, even with
@@ -110,9 +111,10 @@ namespace ArkShop
 		const nlohmann::json& entries, std::vector<ShopCommand>& out);
 
 	/**
-	 * \brief Runs commands made by BuildCommands
+	 * \brief Runs commands made by BuildCommands. Sales require the exact confirmation for each command.
 	 */
-	void RunCommands(AShooterPlayerController* player_controller, const std::vector<ShopCommand>& commands);
+	bool RunCommands(AShooterPlayerController* player_controller, const std::vector<ShopCommand>& commands,
+		bool verify = false);
 	int GetMaxAmountPerCommand();
 	bool IsAmountAllowed(AShooterPlayerController* player_controller, int amount);
 	bool IsStoreEnabled(AShooterPlayerController* player_controller);

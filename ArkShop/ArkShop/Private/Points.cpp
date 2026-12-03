@@ -30,20 +30,27 @@ namespace ArkShop::Points
 		if (!is_added)
 			return false;
 
-		// Read the new total once, and only if someone needs it (this runs per online player for timed rewards)
-		const bool ui_loaded = AsaApi::Tools::IsPluginLoaded("ArkShopUI");
-		AShooterPlayerController* player = AsaApi::GetApiUtils().FindPlayerFromEOSID(eos_id);
-		if (!ui_loaded && player == nullptr)
-			return true;
+		// The credit is committed. A notification error cannot turn it into a failed payout.
+		try
+		{
+			// Read the new total once, and only if someone needs it (this runs per online player for timed rewards)
+			const bool ui_loaded = AsaApi::Tools::IsPluginLoaded("ArkShopUI");
+			AShooterPlayerController* player = AsaApi::GetApiUtils().FindPlayerFromEOSID(eos_id);
+			if (!ui_loaded && player == nullptr)
+				return true;
 
-		const int points = GetPoints(eos_id);
+			const int points = GetPoints(eos_id);
 
-		if (ui_loaded)
-			ArkShopUI::UpdatePoints(eos_id, points);
+			if (ui_loaded)
+				ArkShopUI::UpdatePoints(eos_id, points);
 
-		if (player != nullptr)
-			AsaApi::GetApiUtils().SendChatMessage(player, GetText("Sender"), *GetText("ReceivedPoints"), amount, points);
-
+			if (player != nullptr)
+				AsaApi::GetApiUtils().SendChatMessage(player, GetText("Sender"), *GetText("ReceivedPoints"), amount, points);
+		}
+		catch (...)
+		{
+			Log::GetLog()->error("ArkShop credited points but couldn't report the new total");
+		}
 		return true;
 	}
 

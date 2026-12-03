@@ -4,6 +4,8 @@
 
 #include <Tools.h>
 
+#include <limits>
+
 #include "IDatabase.h"
 #include "../ArkShop.h"
 
@@ -154,15 +156,17 @@ public:
 		try
 		{
 			std::string eos_id_str = eos_id.ToString();
-			db_ << "UPDATE Players SET Points = Points + ? WHERE EosId = ?;" << amount << eos_id_str;
+			bool credited = false;
+			db_ << "UPDATE Players SET Points = Points + ? WHERE EosId = ? AND Points <= ? RETURNING Points;"
+				<< amount << eos_id_str << ((std::numeric_limits<int>::max)() - amount)
+				>> [&credited](int) { credited = true; };
+			return credited;
 		}
 		catch (const sqlite::sqlite_exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
 			return false;
 		}
-
-		return true;
 	}
 
 	bool SpendPoints(const FString& eos_id, int amount) override
