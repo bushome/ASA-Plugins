@@ -10,14 +10,132 @@
 #include <ArkShopUIHelper.h>
 #include "Tools.h"
 
+#include <algorithm>
+#include <exception>
+#include <memory>
+#include <stdexcept>
+
 namespace ArkShop::StoreSell
 {
+	namespace
+	{
+		struct Stack
+		{
+			FItemNetID id;
+			int quantity;
+		};
+
+		struct DeleteItemSnapshot
+		{
+			void operator()(FItemNetInfo* snapshot) const noexcept
+			{
+				AsaApi::IApiUtils::FreeStruct(snapshot);
+			}
+		};
+
+		struct SoldStack
+		{
+			Stack original;
+			int take;
+			std::unique_ptr<FItemNetInfo, DeleteItemSnapshot> snapshot;
+		};
+
+		bool SameId(const FItemNetID& first, const FItemNetID& second)
+		{
+			return first.ItemID1 == second.ItemID1 && first.ItemID2 == second.ItemID2;
+		}
+
+		void SetStackQuantity(UPrimalInventoryComponent* inventory, UPrimalItem* item, int quantity)
+		{
+			item->SetQuantity(quantity, true);
+			inventory->NotifyClientsItemStatus(item, false, false, true, false, false, nullptr, nullptr, false, false, true, false);
+		}
+
+		bool MatchesReward(UPrimalItem* item, const ResolvedItem& reward)
+		{
+			return item && item->ClassPrivateField() == reward.item_class && item->bIsBlueprint()() == reward.spec.force_blueprint;
+		}
+
+		long long CountReward(UPrimalInventoryComponent* inventory, const ResolvedItem& reward)
+		{
+			long long quantity = 0;
+			for (auto* item : inventory->InventoryItemsField())
+			{
+				if (MatchesReward(item, reward))
+					quantity += item->GetItemQuantity();
+			}
+			return quantity;
+		}
+
+		bool RemoveRewardAdditions(UPrimalInventoryComponent* inventory, const std::vector<ResolvedItem>& rewards,
+			const std::vector<Stack>& original)
+		{
+			std::vector<Stack> added;
+			for (auto* item : inventory->InventoryItemsField())
+			{
+				if (!std::any_of(rewards.begin(), rewards.end(), [item](const ResolvedItem& reward) { return MatchesReward(item, reward); }))
+					continue;
+				const auto id = item->ItemIDField();
+				const auto before = std::find_if(original.begin(), original.end(),
+					[&id](const Stack& stack) { return SameId(stack.id, id); });
+				const int prior = before == original.end() ? 0 : before->quantity;
+				if (item->GetItemQuantity() > prior)
+					added.push_back({id, prior});
+			}
+			bool restored = true;
+			for (auto& reward : added)
+			{
+				if (reward.quantity == 0)
+				{
+					inventory->RemoveItem(&reward.id, false, false, true, false);
+					restored = (inventory->FindItem(&reward.id, false, true, nullptr) == nullptr) && restored;
+				}
+				else
+				{
+					if (auto* item = inventory->FindItem(&reward.id, false, true, nullptr))
+						SetStackQuantity(inventory, item, reward.quantity);
+					auto* item = inventory->FindItem(&reward.id, false, true, nullptr);
+					restored = (item && item->GetItemQuantity() == reward.quantity) && restored;
+				}
+			}
+			return restored;
+		}
+
+		bool RestoreSoldItems(UPrimalInventoryComponent* inventory, AShooterCharacter* character, std::vector<SoldStack>& stacks)
+		{
+			bool restored = true;
+			for (auto& stack : stacks)
+			{
+				if (auto* item = inventory->FindItem(&stack.original.id, false, true, nullptr))
+				{
+					if (item->GetItemQuantity() != stack.original.quantity)
+						SetStackQuantity(inventory, item, stack.original.quantity);
+					restored = (item->GetItemQuantity() == stack.original.quantity) && restored;
+				}
+				else
+				{
+					auto* replacement = inventory->AddItem(stack.snapshot.get(), false, false, true, nullptr, true,
+						true, false, character, true, false, false, false, true, false);
+					if (!replacement)
+					{
+						auto* dropped = UPrimalInventoryComponent::StaticDropItem(character, stack.snapshot.get(),
+							nullptr, nullptr, false, nullptr, nullptr, true, false, false, true, nullptr, nullptr, nullptr, 0.f);
+						restored = (dropped != nullptr) && restored;
+					}
+					else
+					{
+						restored = (replacement->GetItemQuantity() == stack.original.quantity) && restored;
+					}
+				}
+			}
+			return restored;
+		}
+	}
+
 	bool SellItem(AShooterPlayerController* player_controller, const nlohmann::basic_json<>& item_entry,
 		const FString& eos_id,
 		int amount)
 	{
-		bool success = false;
-
 		// Items given in exchange ("Gives", same fields as a shop item's "Items"), resolved before anything
 		// is taken. "Give" is accepted too.
 		const char* gives_key = item_entry.find("Gives") != item_entry.end() ? "Gives" : "Give";
@@ -30,24 +148,18 @@ namespace ArkShop::StoreSell
 		// Console commands run once per unit sold ("Commands", same fields as a command shop item: Command,
 		// ExecuteAsAdmin, placeholders {eosid} {playerid} {tribeid}), formatted before anything is taken
 		std::vector<ShopCommand> commands;
-		bool commands_ok;
-		try
+		const auto command_entries = item_entry.find("Commands");
+		if (command_entries != item_entry.end() &&
+			(!command_entries->is_array() || !BuildCommands(player_controller, eos_id, *command_entries, commands) ||
+				std::any_of(commands.begin(), commands.end(), [](const ShopCommand& command) { return command.expected_output.IsEmpty(); })))
 		{
-			commands_ok = BuildCommands(player_controller, eos_id, item_entry.value("Commands", nlohmann::json::array()), commands);
-		}
-		catch (const std::exception& exception)
-		{
-			Log::GetLog()->error("({} {}) Sell entry has invalid Commands: {}", __FILE__, __FUNCTION__, exception.what());
-			commands_ok = false;
-		}
-
-		if (!commands_ok)
-		{
+			Log::GetLog()->error("ArkShop sale command requires an ExpectedOutput that confirms its reward");
 			AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *ConfigErrorText());
 			return false;
 		}
 
-		// Points paid out. May be 0 when the sale gives items or runs commands instead.
+		// Points paid out, in 64-bit so a large amount can't wrap around. May be 0 when the sale gives items
+		// or runs commands instead.
 		int price;
 		if (!ArkShop::Tools::MultiplyAmount(item_entry.value("Price", 1), amount, price) || price < 0 ||
 			(price == 0 && gives.empty() && commands.empty()))
@@ -63,84 +175,132 @@ namespace ArkShop::StoreSell
 		}
 
 		AShooterCharacter* character = player_controller->GetPlayerCharacter();
-		UPrimalInventoryComponent* inventory = character ? character->MyInventoryComponentField() : nullptr;
+		if (character == nullptr)
+		{
+			return false;
+		}
+
+		UPrimalInventoryComponent* inventory = character->MyInventoryComponentField();
 		if (inventory == nullptr)
 		{
 			return false;
 		}
 
-		int item_count = 0;
-
-		// Count items
-
-		TArray<UPrimalItem*> items_for_removal;
-
-		TArray<UPrimalItem*> items = inventory->InventoryItemsField();
-		for (UPrimalItem* item : items)
+		int remaining = needed_amount;
+		std::vector<SoldStack> sold;
+		for (auto* item : inventory->InventoryItemsField())
 		{
-			if (item->ClassPrivateField() && item->bAllowRemovalFromInventory()() && !item->bIsEngram()())
-			{
-				const FString item_bp = AsaApi::GetApiUtils().GetItemBlueprint(item);
+			if (!item || !item->ClassPrivateField() || !item->bAllowRemovalFromInventory()() || item->bIsEngram()()
+				|| AsaApi::GetApiUtils().GetItemBlueprint(item) != blueprint)
+				continue;
 
-				if (item_bp == blueprint)
-				{
-					items_for_removal.Add(item);
-
-					item_count += item->GetItemQuantity();
-					if (item_count >= needed_amount)
-					{
-						break;
-					}
-				}
-			}
+			const int quantity = item->GetItemQuantity();
+			if (quantity <= 0)
+				continue;
+			const int take = (std::min)(remaining, quantity);
+			sold.push_back({{item->ItemIDField(), quantity}, take, {}});
+			remaining -= take;
+			if (remaining == 0)
+				break;
+		}
+		if (remaining != 0)
+		{
+			AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("NotEnoughItems"),
+				needed_amount - remaining, needed_amount);
+			return false;
 		}
 
-		if (item_count >= needed_amount)
+		std::vector<Stack> before_rewards;
+		bool giving_rewards = false;
+		std::size_t attempted = 0;
+		try
 		{
-			item_count = 0;
-
-			// Remove items
-			for (UPrimalItem* item : items_for_removal)
+			for (auto& stack : sold)
 			{
-				item_count += item->GetItemQuantity();
-
-				if (item_count > needed_amount)
+				auto* item = inventory->FindItem(&stack.original.id, false, true, nullptr);
+				if (!item || item->GetItemQuantity() != stack.original.quantity)
+					throw std::runtime_error("sold stack changed before removal");
+				// ASA exposes FItemNetInfo as an opaque wrapper. Allocate the reflected game struct.
+				stack.snapshot.reset(AsaApi::IApiUtils::AllocateStruct<FItemNetInfo>());
+				if (!stack.snapshot || !item->GetItemNetInfo(stack.snapshot.get(), false))
+					throw std::runtime_error("couldn't capture the sold item for recovery");
+				++attempted;
+				if (stack.take == stack.original.quantity)
 				{
-					item->SetQuantity(item_count - needed_amount, true);
-					inventory->NotifyClientsItemStatus(item, false, false, true, false, false, nullptr, nullptr, false,
-						false, true, false);
+					if (!inventory->RemoveItem(&stack.original.id, false, false, true, true)
+						|| inventory->FindItem(&stack.original.id, false, true, nullptr))
+						throw std::runtime_error("couldn't remove a sold stack");
 				}
 				else
 				{
-					inventory->RemoveItem(&item->ItemIDField(), false, false, true, true);
+					SetStackQuantity(inventory, item, stack.original.quantity - stack.take);
+					item = inventory->FindItem(&stack.original.id, false, true, nullptr);
+					if (!item || item->GetItemQuantity() != stack.original.quantity - stack.take)
+						throw std::runtime_error("couldn't remove the sold quantity");
 				}
 			}
 
-			if (price > 0 && !Points::AddPoints(price, eos_id))
+			if (!gives.empty())
 			{
-				ShopLog::GetLog()->error("Unexpected error when selling {} for {}", blueprint.ToString(), eos_id.ToString());
-				return false;
+				for (auto* item : inventory->InventoryItemsField())
+				{
+					if (item)
+						before_rewards.push_back({item->ItemIDField(), item->GetItemQuantity()});
+				}
+				giving_rewards = true;
 			}
-
-			GiveItems(inventory, gives);
+			for (const auto& reward : gives)
+			{
+				const auto prior = CountReward(inventory, reward);
+				GiveItems(inventory, {reward});
+				if (CountReward(inventory, reward) - prior != reward.total_amount)
+					throw std::runtime_error("couldn't deliver the full item reward");
+			}
 
 			for (int i = 0; i < amount && !commands.empty(); ++i)
 			{
-				RunCommands(player_controller, commands);
+				if (!RunCommands(player_controller, commands, true))
+					throw std::runtime_error("a sale command didn't confirm its reward");
 			}
 
-			AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("SoldItems"));
-
-			success = true;
+			if (price > 0 && !Points::AddPoints(price, eos_id))
+				throw std::runtime_error("couldn't credit the sale points");
 		}
-		else
+		catch (...)
 		{
-			AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("NotEnoughItems"),
-				item_count,
-				needed_amount);
+			auto failure = std::current_exception();
+			bool rewards_removed = false;
+			bool items_restored = false;
+			try
+			{
+				rewards_removed = !giving_rewards || RemoveRewardAdditions(inventory, gives, before_rewards);
+			}
+			catch (...)
+			{
+				// Still restore the sold items if reward cleanup failed.
+			}
+			try
+			{
+				sold.resize(attempted);
+				items_restored = RestoreSoldItems(inventory, character, sold);
+			}
+			catch (...)
+			{
+				// Report failures to recover the inventory explicitly.
+			}
+			std::string reason = "unknown error";
+			try { std::rethrow_exception(failure); }
+			catch (const std::exception& error) { reason = error.what(); }
+			catch (...) {}
+			ShopLog::GetLog()->error("ArkShop sale failed for {} ({}, quantity {}): {}. Items recovered: {}. Reward items removed: {}.",
+				eos_id.ToString(), blueprint.ToString(), needed_amount, reason, items_restored, rewards_removed);
+			AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("SaleFailed",
+				"Your sale could not be completed. Check your inventory and points before retrying, and contact an admin if anything is missing."));
+			return false;
 		}
 
-		return success;
+		AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("SoldItems"));
+		return true;
 	}
 
 	bool Sell(AShooterPlayerController* player_controller, const FString& item_id, int amount)

@@ -170,7 +170,8 @@ public:
 		{
 			std::lock_guard lock(dbMutex_);
 			std::string eos_id_str = eos_id.ToString();
-			db_ << "UPDATE Players SET Points = Points + ? WHERE EosId = ?;" << amount << eos_id_str;
+			db_ << "UPDATE Players SET Points = Points + ? WHERE EosId = ? AND Points <= ?;"
+				<< amount << eos_id_str << ((std::numeric_limits<int>::max)() - amount);
 			return sqlite3_changes(db_.connection().get()) == 1;
 		}
 		catch (const sqlite::sqlite_exception& exception)

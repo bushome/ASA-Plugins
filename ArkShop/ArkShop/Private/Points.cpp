@@ -49,7 +49,15 @@ namespace ArkShop::Points
 		if (!is_added)
 			return false;
 
-		NotifyPointsAdded(amount, eos_id);
+		// The credit is committed. A UI or notification error cannot turn it into a failed payout.
+		try
+		{
+			NotifyPointsAdded(amount, eos_id);
+		}
+		catch (...)
+		{
+			Log::GetLog()->error("ArkShop credited points but couldn't report the new total");
+		}
 		return true;
 	}
 

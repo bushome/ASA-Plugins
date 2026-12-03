@@ -836,6 +836,8 @@ bool ArkShop::BuildCommands(AShooterPlayerController* player_controller, const F
 				fmt::arg("tribeid", tribe_id)
 			).c_str();
 			shop_command.exec_as_admin = entry.value("ExecuteAsAdmin", false);
+			if (const auto output = entry.find("ExpectedOutput"); output != entry.end() && output->is_string())
+				shop_command.expected_output = output->get<std::string>().c_str();
 
 			out.push_back(std::move(shop_command));
 		}
@@ -850,23 +852,33 @@ bool ArkShop::BuildCommands(AShooterPlayerController* player_controller, const F
 	return true;
 }
 
-void ArkShop::RunCommands(AShooterPlayerController* player_controller, const std::vector<ShopCommand>& commands)
+bool ArkShop::RunCommands(AShooterPlayerController* player_controller, const std::vector<ShopCommand>& commands,
+	bool verify)
 {
 	for (const auto& shop_command : commands)
 	{
-		FString fcommand = shop_command.command;
+		FString command = shop_command.command;
+		const bool elevate = shop_command.exec_as_admin && !player_controller->bIsAdmin()();
+		struct RestoreAdmin
+		{
+			AShooterPlayerController* player;
+			bool elevated;
+			~RestoreAdmin()
+			{
+				if (elevated)
+					player->bIsAdmin() = false;
+			}
+		} restore{player_controller, elevate};
 
-		const bool was_admin = player_controller->bIsAdmin()();
-
-		if (!was_admin && shop_command.exec_as_admin)
+		if (elevate)
 			player_controller->bIsAdmin() = true;
 
 		FString result;
-		player_controller->ConsoleCommand(&result, &fcommand, false);
-
-		if (!was_admin && shop_command.exec_as_admin)
-			player_controller->bIsAdmin() = false;
+		player_controller->ConsoleCommand(&result, &command, false);
+		if (verify && !result.Equals(shop_command.expected_output))
+			return false;
 	}
+	return true;
 }
 
 int ArkShop::GetMaxAmountPerCommand()
