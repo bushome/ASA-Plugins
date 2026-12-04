@@ -41,9 +41,37 @@ namespace Permissions::Hooks
 		AShooterPlayerController_ClientNotifyAdmin_original(player_controller);
 	}
 
+	namespace
+	{
+		constexpr auto login = "AShooterGameMode.HandleNewPlayer_Implementation(AShooterPlayerController*,UPrimalPlayerData*,AShooterCharacter*,bool)";
+		constexpr auto notify_admin = "AShooterPlayerController.ClientNotifyAdmin()";
+		bool login_installed = false;
+		bool admin_installed = false;
+	}
+
 	void Init()
 	{
-		AsaApi::GetHooks().SetHook("AShooterGameMode.HandleNewPlayer_Implementation(AShooterPlayerController*,UPrimalPlayerData*,AShooterCharacter*,bool)",&Hook_AShooterGameMode_HandleNewPlayer, &AShooterGameMode_HandleNewPlayer_original);
-		AsaApi::GetHooks().SetHook("AShooterPlayerController.ClientNotifyAdmin()", &Hook_AShooterPlayerController_ClientNotifyAdmin, &AShooterPlayerController_ClientNotifyAdmin_original);
+		if (login_installed && admin_installed)
+			return;
+
+		auto& hooks = AsaApi::GetHooks();
+		login_installed = hooks.SetHook(login, &Hook_AShooterGameMode_HandleNewPlayer, &AShooterGameMode_HandleNewPlayer_original);
+		if (login_installed)
+			admin_installed = hooks.SetHook(notify_admin, &Hook_AShooterPlayerController_ClientNotifyAdmin, &AShooterPlayerController_ClientNotifyAdmin_original);
+		if (!admin_installed)
+		{
+			Unload();
+			throw std::runtime_error("Permissions could not install the login and admin notification hooks");
+		}
+	}
+
+	void Unload()
+	{
+		auto& hooks = AsaApi::GetHooks();
+		if (admin_installed)
+			hooks.DisableHook(notify_admin, &Hook_AShooterPlayerController_ClientNotifyAdmin);
+		if (login_installed)
+			hooks.DisableHook(login, &Hook_AShooterGameMode_HandleNewPlayer);
+		admin_installed = login_installed = false;
 	}
 }

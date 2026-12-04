@@ -3,6 +3,7 @@
 
 #include <ctime>
 #include <fstream>
+#include <string_view>
 #include <unordered_map>
 
 #include <shellapi.h>
@@ -13,6 +14,7 @@
 #pragma comment(lib, "Permissions.lib")
 
 nlohmann::json config;
+bool registered = false;
 
 std::string GetConfigPath()
 {
@@ -135,98 +137,150 @@ void SendWebhook(AShooterPlayerController* player_controller, const FString& com
 		"application/json");
 }
 
-void ConsoleCommand(APlayerController* player, FString command)
+namespace
 {
-	AShooterPlayerController* SPC = static_cast<AShooterPlayerController*>(player);
-	const bool is_admin = SPC->bIsAdmin()(), is_cheat = SPC->bCheatPlayer()();
-	SPC->bIsAdmin() = true;
-	SPC->bCheatPlayer() = true;
-
-	FString result;
-	player->ConsoleCommand(&result, &command, true);
-
-	SPC->bIsAdmin() = is_admin;
-	SPC->bCheatPlayer() = is_cheat;
-}
-
-void OnChatMessage(AShooterPlayerController* player_controller, FString* message, int, int)
-{
-	TArray<FString> parsed;
-	message->ParseIntoArray(parsed, L" ", true);
-
-	if (!parsed.IsValidIndex(1))
-		return;
-
-	const FString eos_id = player_controller->GetEOSId();
-
-	if (Permissions::IsPlayerHasPermission(eos_id, "Cheat." + parsed[1]))
+	class ScopedPrivileges
 	{
-		if (!message->RemoveFromStart("/cheat "))
+	public:
+		explicit ScopedPrivileges(AShooterPlayerController* player)
+			: player_(GetWeakReference(player)), was_admin_(player->bIsAdmin()()), was_cheat_(player->bCheatPlayer()())
+		{
+			player->bIsAdmin() = true;
+			player->bCheatPlayer() = true;
+		}
+		~ScopedPrivileges()
+		{
+			if (auto* player = player_.Get())
+			{
+				player->bIsAdmin() = was_admin_;
+				player->bCheatPlayer() = was_cheat_;
+			}
+		}
+	private:
+		TWeakObjectPtr<AShooterPlayerController> player_;
+		bool was_admin_;
+		bool was_cheat_;
+	};
+
+	bool ParseCommand(const FString& message, FString& name, FString& command)
+	{
+		constexpr std::wstring_view prefix = L"/cheat ";
+		if (!message.StartsWith(prefix.data(), ESearchCase::IgnoreCase))
+			return false;
+
+		std::wstring_view text(*message, message.Len());
+		text.remove_prefix(prefix.size());
+		const auto start = text.find_first_not_of(L' ');
+		if (start == text.npos)
+			return false;
+		text.remove_prefix(start);
+		for (wchar_t ch : text)
+		{
+			if (ch < L' ' || (ch >= 0x7f && ch <= 0x9f) || ch == 0x2028 || ch == 0x2029 ||
+			    ch == L'|' || ch == L';')
+				return false;
+		}
+		const auto word = text.substr(0, text.find(L' '));
+		if (word.find_first_not_of(L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") != text.npos)
+			return false;
+		name = FString(static_cast<int32>(word.size()), word.data());
+		if (name.Equals(L"cheat", ESearchCase::IgnoreCase) || name.Equals(L"admincheat", ESearchCase::IgnoreCase) ||
+		    name.Equals(L"exec", ESearchCase::IgnoreCase))
+			return false;
+
+		command = FString(static_cast<int32>(text.size()), text.data());
+		return true;
+	}
+
+	void OnChatMessage(AShooterPlayerController* player, FString* message, int, int)
+	{
+		if (!player || !message)
 			return;
 
-		const FString command = *message;
-		ConsoleCommand(player_controller, command);
+		FString name;
+		FString command;
+		if (!ParseCommand(*message, name, command))
+			return;
 
-		FString log = FString::Format(*GetText("LogMsg"), *AsaApi::IApiUtils::GetCharacterName(player_controller),
-			*command);
+		const FString eos_id = player->GetEOSId();
+		if (eos_id.IsEmpty() || !Permissions::IsPlayerHasPermission(eos_id, "Cheat." + name))
+		{
+			AsaApi::GetApiUtils().SendChatMessage(player, *GetText("Sender"), L"{}", *GetText("NoPermissions"));
+			return;
+		}
 
-		const bool print_to_chat = config["PrintToChat"];
-		if (print_to_chat)
-			AsaApi::GetApiUtils().SendServerMessageToAll(FColorList::Yellow, *log);
-
-		AsaApi::GetApiUtils().GetShooterGameMode()->PrintToGameplayLog(log);
-		SendWebhook(player_controller, command);
+		auto* mode = AsaApi::GetApiUtils().GetShooterGameMode();
+		if (!mode)
+			return;
+		auto player_ref = GetWeakReference(player);
+		FString audit = FString::Format(*GetText("LogMsg"), *AsaApi::IApiUtils::GetCharacterName(player), *command);
+		mode->PrintToGameplayLog(audit);
+		try
+		{
+			if (auto* current = player_ref.Get())
+				SendWebhook(current, command);
+		}
+		catch (const std::exception& error)
+		{
+			Log::GetLog()->warn("Could not queue the command audit webhook: {}", error.what());
+		}
+		if (auto* current = player_ref.Get())
+		{
+			const ScopedPrivileges privileges(current);
+			FString result;
+			static_cast<APlayerController*>(current)->ConsoleCommand(&result, &command, true);
+		}
+		if (config["PrintToChat"].get<bool>())
+			AsaApi::GetApiUtils().SendServerMessageToAll(FColorList::Yellow, L"{}", *audit);
 	}
-	else
+
+	nlohmann::json ReadConfig()
 	{
-		AsaApi::GetApiUtils().SendChatMessage(player_controller, *GetText("Sender"), *GetText("NoPermissions"));
+		std::ifstream file(GetConfigPath());
+		if (!file)
+			throw std::runtime_error("Can't open AdminsPermissions config.json");
+		auto result = nlohmann::json::parse(file);
+		(void)result.at("PrintToChat").get<bool>();
+		const auto& messages = result.at("Messages");
+		(void)messages.at("Sender").get<std::string>();
+		(void)messages.at("NoPermissions").get<std::string>();
+		const auto log_format = messages.at("LogMsg").get<std::string>();
+		const auto example = fmt::format(log_format, "[player-name]", "[command-text]");
+		if (example.find("[player-name]") == std::string::npos || example.find("[command-text]") == std::string::npos)
+			throw std::runtime_error("Messages.LogMsg must include the player name and command text");
+
+		const auto discord = result.value("DiscordWebhook", nlohmann::json::object());
+		(void)discord.value("SenderName", std::string{});
+		const auto url = discord.value("URL", std::string{});
+		const auto format = discord.value("Message", std::string{});
+		if (discord.value("Enabled", false))
+		{
+			if (url.empty())
+				throw std::runtime_error("DiscordWebhook.URL is required when the webhook is enabled");
+			(void)fmt::format(format, fmt::arg("eos_id", ""), fmt::arg("timestamp", ""),
+			                  fmt::arg("charactername", ""), fmt::arg("map", ""),
+			                  fmt::arg("location", ""), fmt::arg("command", ""));
+		}
+		return result;
 	}
 }
 
-void ReadConfig()
+extern "C" __declspec(dllexport) void Plugin_Init()
 {
-	const std::string config_path = GetConfigPath();
-	std::ifstream file{ config_path };
-	if (!file.is_open())
-		throw std::runtime_error("Can't open config.json");
-
-	file >> config;
-
-	file.close();
-}
-
-void Load()
-{
+	if (registered)
+		return;
 	Log::Get().Init("AdminsPermissions");
-
-	try
-	{
-		ReadConfig();
-	}
-	catch (const std::exception& error)
-	{
-		Log::GetLog()->error(error.what());
-		throw;
-	}
-
+	auto next = ReadConfig();
 	AsaApi::GetCommands().AddChatCommand("/cheat", &OnChatMessage);
+	config.swap(next);
+	registered = true;
 }
 
-void Unload()
+extern "C" __declspec(dllexport) void Plugin_Unload()
 {
+	if (!registered)
+		return;
 	AsaApi::GetCommands().RemoveChatCommand("/cheat");
-}
-
-BOOL APIENTRY DllMain(HMODULE, DWORD ul_reason_for_call, LPVOID)
-{
-	switch (ul_reason_for_call)
-	{
-	case DLL_PROCESS_ATTACH:
-		Load();
-		break;
-	case DLL_PROCESS_DETACH:
-		Unload();
-		break;
-	}
-	return TRUE;
+	registered = false;
+	config.clear();
 }

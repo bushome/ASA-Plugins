@@ -15,7 +15,7 @@ permissions:
 
 env:
   API_REPO: bushome/AsaApi
-  API_REF: v2.11-bb.1
+  API_REF: v2.11-bb.2
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
 
 jobs:

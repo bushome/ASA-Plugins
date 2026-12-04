@@ -16,9 +16,7 @@
 
 #pragma comment(lib, "AsaApi.lib")
 
-// Runs the background database sync. Created at the end of Load(), not as a global: its threads
-// can't start while the loader lock is held, so a pool built during DLL load and torn down by a
-// failed load would wait on them forever.
+// Owns the background database sync outside the loader lock.
 std::unique_ptr<thread_pool> pool;
 namespace Permissions
 {
@@ -59,6 +57,8 @@ namespace Permissions
 		if (tribeData)
 		{
 			auto world = AsaApi::GetApiUtils().GetWorld();
+			if (!world)
+				return groups;
 			auto tribeId = tribeData->TribeIDField();
 			auto Tribemates = tribeData->MembersPlayerDataIDField();
 			const auto& player_controllers = world->PlayerControllerListField();
@@ -862,6 +862,7 @@ namespace Permissions
 
 	void DatabaseSync()
 	{
+		DrainPermissionNotifications();
 		if (!pool)
 			return;
 
@@ -1029,29 +1030,47 @@ namespace Permissions
 
 		AsaApi::GetCommands().AddOnTimerCallback("DatabaseSync", &DatabaseSync);
 
-		pool = std::make_unique<thread_pool>();
-		pool->sleep_duration = 20000; // "if not set, default is 1ms which is overkill and will increase cpu usage a lot" - @Lethal 2021
+		pool = std::make_unique<thread_pool>(1, 20000);
 	}
 }
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved)
+extern "C" __declspec(dllexport) void Plugin_Init()
 {
-	switch (ul_reason_for_call)
+	if (!pool)
 	{
-	case DLL_PROCESS_ATTACH:
-		// An exception must not escape DllMain. Returning FALSE makes the plugin fail to load cleanly. This is safe
-		// only because Load() creates the thread pool last, so a failure leaves no threads behind to join.
-		try
-		{
-			Permissions::Load();
-		}
-		catch (...)
-		{
-			return FALSE;
-		}
-		break;
-	case DLL_PROCESS_DETACH:
-		break;
+		Permissions::SetPermissionCallbackThread();
+		Permissions::Load();
 	}
-	return TRUE;
+}
+
+extern "C" __declspec(dllexport) void Plugin_Unload()
+{
+	auto& commands = AsaApi::GetCommands();
+	commands.RemoveOnTimerCallback("DatabaseSync");
+	Permissions::Hooks::Unload();
+	for (const auto* name : {
+		"Permissions.Add",
+		"Permissions.Remove",
+		"Permissions.RemoveTimed",
+		"Permissions.AddTimed",
+		"Permissions.AddGroup",
+		"Permissions.RemoveGroup",
+		"Permissions.Grant",
+		"Permissions.Revoke",
+		"Permissions.PlayerGroups",
+		"Permissions.GroupPermissions",
+		"Permissions.ListGroups",
+		"Permissions.AddTribe",
+		"Permissions.RemoveTribe",
+		"Permissions.RemoveTribeTimed",
+		"Permissions.AddTribeTimed",
+		"Permissions.TribeGroups",
+		"Permissions.Reload",
+	})
+	{
+		commands.RemoveConsoleCommand(name);
+		commands.RemoveRconCommand(name);
+	}
+	commands.RemoveChatCommand("/groups");
+	pool.reset();
 }

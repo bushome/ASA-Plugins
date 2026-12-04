@@ -2,6 +2,10 @@
 
 #include "Main.h"
 
+#include <atomic>
+#include <deque>
+#include <mutex>
+
 struct PermissionCallback
 {
 	PermissionCallback(FString command, bool onlyCheckOnline, bool cacheBySteamId, bool cacheByTribe, std::function<TArray<FString>(const FString&, int*)> callback)
@@ -44,6 +48,43 @@ struct PermissionGroupUpdatedDetailedCallback
 
 namespace Permissions
 {
+	std::atomic<DWORD> callback_thread_id{0};
+	std::mutex notifications_mutex;
+	std::deque<std::function<void()>> queued_notifications;
+
+	void SetPermissionCallbackThread()
+	{
+		callback_thread_id.store(GetCurrentThreadId());
+	}
+
+	bool IsPermissionCallbackThread()
+	{
+		return callback_thread_id.load() == GetCurrentThreadId();
+	}
+
+	void RequirePermissionCallbackThread()
+	{
+		if (!IsPermissionCallbackThread())
+			throw std::runtime_error("Permissions callback registration must run on the game thread");
+	}
+
+	void DrainPermissionNotifications()
+	{
+		std::deque<std::function<void()>> queued;
+		{
+			std::lock_guard lock(notifications_mutex);
+			queued.swap(queued_notifications);
+		}
+		for (auto& event : queued)
+		{
+			try { event(); }
+			catch (const std::exception& error)
+			{
+				Log::GetLog()->warn("Permissions notification failed: {}", error.what());
+			}
+		}
+	}
+
 #pragma region Subscribers
 	std::vector<std::shared_ptr<PermissionGroupUpdatedCallback>> permissionGroupUpdatedSubscribers;
 	std::vector<std::shared_ptr<PermissionGroupUpdatedDetailedCallback>> permissionGroupUpdatedDetailedSubscribers;
@@ -57,6 +98,7 @@ namespace Permissions
 	/// <param name="callback"></param>
 	void SubscribePermissionGroupUpdatedCallback(FString CallbackName, const std::function<void(const FString&, int)>& callback)
 	{
+		RequirePermissionCallbackThread();
 		permissionGroupUpdatedSubscribers.push_back(std::make_shared<PermissionGroupUpdatedCallback>(CallbackName, callback));
 	}
 
@@ -66,6 +108,7 @@ namespace Permissions
 	/// <param name="CallbackName"></param>
 	void UnSubscribePermissionGroupUpdatedCallback(FString CallbackName)
 	{
+		RequirePermissionCallbackThread();
 		auto iter = std::find_if(permissionGroupUpdatedSubscribers.begin(), permissionGroupUpdatedSubscribers.end(),
 			[&CallbackName](const std::shared_ptr<PermissionGroupUpdatedCallback>& data) -> bool {return data->SubscriberUID == CallbackName; });
 
@@ -80,9 +123,17 @@ namespace Permissions
 	/// <param name="tribeid"></param>
 	void NotifySubscribers(const FString& eos_id, int tribeid)
 	{
-		for (const auto& subscriber : permissionGroupUpdatedSubscribers)
+		if (!IsPermissionCallbackThread())
 		{
-			subscriber->callback(eos_id, tribeid);
+			std::lock_guard lock(notifications_mutex);
+			queued_notifications.emplace_back([eos_id, tribeid] { NotifySubscribers(eos_id, tribeid); });
+			return;
+		}
+		const auto snapshot = permissionGroupUpdatedSubscribers;
+		for (const auto& subscriber : snapshot)
+		{
+			if (std::find(permissionGroupUpdatedSubscribers.begin(), permissionGroupUpdatedSubscribers.end(), subscriber) != permissionGroupUpdatedSubscribers.end())
+				subscriber->callback(eos_id, tribeid);
 		}
 	}
 
@@ -95,6 +146,7 @@ namespace Permissions
 	/// <param name="callback"></param>
 	void SubscribePermissionGroupUpdatedDetailedCallback(FString CallbackName, const std::function<void(const FString&, int, const FString&, bool, bool, bool)>& callback)
 	{
+		RequirePermissionCallbackThread();
 		permissionGroupUpdatedDetailedSubscribers.push_back(std::make_shared<PermissionGroupUpdatedDetailedCallback>(CallbackName, callback));
 	}
 
@@ -104,6 +156,7 @@ namespace Permissions
 	/// <param name="CallbackName"></param>
 	void UnSubscribePermissionGroupUpdatedDetailedCallback(FString CallbackName)
 	{
+		RequirePermissionCallbackThread();
 		auto iter = std::find_if(permissionGroupUpdatedDetailedSubscribers.begin(), permissionGroupUpdatedDetailedSubscribers.end(),
 			[&CallbackName](const std::shared_ptr<PermissionGroupUpdatedDetailedCallback>& data) -> bool {return data->SubscriberUID == CallbackName; });
 
@@ -122,9 +175,17 @@ namespace Permissions
 	/// <param name="bIsTribeGroup"></param>
 	void NotifySubscribersDetailed(const FString& eosId, int tribeId, const FString& groupChanged, bool bAddedGroup, bool bIsTimedGroup, bool bIsTribeGroup)
 	{
-		for (const auto& subscriber : permissionGroupUpdatedDetailedSubscribers)
+		if (!IsPermissionCallbackThread())
 		{
-			subscriber->callback(eosId, tribeId, groupChanged, bAddedGroup, bIsTimedGroup, bIsTribeGroup);
+			std::lock_guard lock(notifications_mutex);
+			queued_notifications.emplace_back([=] { NotifySubscribersDetailed(eosId, tribeId, groupChanged, bAddedGroup, bIsTimedGroup, bIsTribeGroup); });
+			return;
+		}
+		const auto snapshot = permissionGroupUpdatedDetailedSubscribers;
+		for (const auto& subscriber : snapshot)
+		{
+			if (std::find(permissionGroupUpdatedDetailedSubscribers.begin(), permissionGroupUpdatedDetailedSubscribers.end(), subscriber) != permissionGroupUpdatedDetailedSubscribers.end())
+				subscriber->callback(eosId, tribeId, groupChanged, bAddedGroup, bIsTimedGroup, bIsTribeGroup);
 		}
 	}
 
@@ -132,9 +193,11 @@ namespace Permissions
 
 	std::vector<std::shared_ptr<PermissionCallback>> playerPermissionCallbacks;
 	void AddPlayerPermissionCallback(FString CallbackName, bool onlyCheckOnline, bool cacheBySteamId, bool cacheByTribe, const std::function<TArray<FString>(const FString&, int*)>& callback) {
+		RequirePermissionCallbackThread();
 		playerPermissionCallbacks.push_back(std::make_shared<PermissionCallback>(CallbackName, onlyCheckOnline, cacheBySteamId, cacheByTribe, callback));
 	}
 	void RemovePlayerPermissionCallback(FString CallbackName) {
+		RequirePermissionCallbackThread();
 		auto iter = std::find_if(playerPermissionCallbacks.begin(), playerPermissionCallbacks.end(),
 			[&CallbackName](const std::shared_ptr<PermissionCallback>& data) -> bool {return data->command == CallbackName; });
 
@@ -145,10 +208,14 @@ namespace Permissions
 	}
 	TArray<FString> GetCallbackGroups(const FString& eos_id, int tribeId, bool isOnline) {
 		TArray<FString> groups;
-		for (const auto& permissionCallback : playerPermissionCallbacks)
+		if (!IsPermissionCallbackThread())
+			return groups;
+		const auto snapshot = playerPermissionCallbacks;
+		for (const auto& permissionCallback : snapshot)
 		{
 			// onlyCheckOnline means "only ask this callback about online players", not "never ask it".
-			if (permissionCallback->onlyCheckOnline && !isOnline)
+			if ((permissionCallback->onlyCheckOnline && !isOnline) ||
+			    std::find(playerPermissionCallbacks.begin(), playerPermissionCallbacks.end(), permissionCallback) == playerPermissionCallbacks.end())
 				continue;
 
 			// Each callback has its own cache entry, so one callback's cached result can't stand in for another's.
@@ -178,8 +245,12 @@ namespace Permissions
 
 	TArray<FString> GetPlayerGroups(const FString& eos_id)
 	{
-		auto world = AsaApi::GetApiUtils().GetWorld();
 		TArray<FString> groups = database->GetPlayerGroups(eos_id);
+		if (!IsPermissionCallbackThread())
+			return groups;
+		auto world = AsaApi::GetApiUtils().GetWorld();
+		if (!world)
+			return groups;
 		auto shooter_pc = AsaApi::GetApiUtils().FindPlayerFromEOSID(eos_id);
 		int tribeId = -1;
 		bool isOnline = false;

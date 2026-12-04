@@ -920,7 +920,8 @@ namespace ArkShop::Kits
 
 		commands.AddRconCommand("ChangeKitAmount", Guard::Wrap<&ChangeKitAmountRcon>);
 
-		AsaApi::GetHooks().SetHook("AShooterCharacter.AuthPostSpawnInit()", &Hook_AShooterCharacter_AuthPostSpawnInit, &AShooterCharacter_AuthPostSpawnInit_original);
+		if (!AsaApi::GetHooks().SetHook("AShooterCharacter.AuthPostSpawnInit()", &Hook_AShooterCharacter_AuthPostSpawnInit, &AShooterCharacter_AuthPostSpawnInit_original))
+			throw std::runtime_error("ArkShop kit spawn hook could not be installed");
 	}
 
 	void Unload()
