@@ -860,29 +860,62 @@ namespace Permissions
 
 	std::atomic<bool> syncInProgress{ false };
 
+	void LogDatabaseSyncFailure(const char* stage, const char* reason) noexcept
+	{
+		try
+		{
+			Log::GetLog()->error("Permissions database sync {}: {}", stage, reason);
+		}
+		catch (...)
+		{
+			OutputDebugStringA("Permissions database sync failed");
+		}
+	}
+
+	void RunDatabaseSync() noexcept
+	{
+		struct ResetSyncFlag
+		{
+			~ResetSyncFlag() { syncInProgress.store(false); }
+		} reset;
+		try
+		{
+			database->Init();
+		}
+		catch (const std::exception& error)
+		{
+			LogDatabaseSyncFailure("failed", error.what());
+		}
+		catch (...)
+		{
+			LogDatabaseSyncFailure("failed", "unknown exception");
+		}
+	}
+
 	void DatabaseSync()
 	{
 		DrainPermissionNotifications();
-		if (!pool)
+		if (!pool || difftime(time(0), lastDatabaseSyncTime) < SyncFrequency)
 			return;
+		lastDatabaseSyncTime = time(0);
 
-		if (difftime(time(0), lastDatabaseSyncTime) >= SyncFrequency)
+		// Keep at most one sync queued or active.
+		bool expected = false;
+		if (!syncInProgress.compare_exchange_strong(expected, true))
+			return;
+		try
 		{
-			// Skip this round if the previous sync is still reading (slow or unreachable database),
-			// rather than queueing overlapping reads on the same connection.
-			bool expected = false;
-			if (syncInProgress.compare_exchange_strong(expected, true))
-			{
-				pool->push_task(
-					[]()
-					{
-						database->Init();
-						syncInProgress = false;
-					}
-				);
-			}
-
-			lastDatabaseSyncTime = time(0);
+			pool->push_task(&RunDatabaseSync);
+		}
+		catch (const std::exception& error)
+		{
+			syncInProgress.store(false);
+			LogDatabaseSyncFailure("could not be queued", error.what());
+		}
+		catch (...)
+		{
+			syncInProgress.store(false);
+			LogDatabaseSyncFailure("could not be queued", "unknown exception");
 		}
 	}
 
@@ -1073,4 +1106,6 @@ extern "C" __declspec(dllexport) void Plugin_Unload()
 	}
 	commands.RemoveChatCommand("/groups");
 	pool.reset();
+	Permissions::ClearPermissionCallbacks();
+	Permissions::database.reset();
 }

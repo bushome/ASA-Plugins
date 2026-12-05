@@ -6,6 +6,7 @@ namespace Permissions
 {
 	void SetPermissionCallbackThread();
 	void DrainPermissionNotifications();
+	void ClearPermissionCallbacks();
 	inline std::unique_ptr<IDatabase> database;
 
 	std::string GetDbPath();

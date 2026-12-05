@@ -85,6 +85,12 @@ namespace Permissions
 		}
 	}
 
+	template <typename Entry>
+	std::vector<std::weak_ptr<Entry>> SnapshotCallbacks(const std::vector<std::shared_ptr<Entry>>& callbacks)
+	{
+		return {callbacks.begin(), callbacks.end()};
+	}
+
 #pragma region Subscribers
 	std::vector<std::shared_ptr<PermissionGroupUpdatedCallback>> permissionGroupUpdatedSubscribers;
 	std::vector<std::shared_ptr<PermissionGroupUpdatedDetailedCallback>> permissionGroupUpdatedDetailedSubscribers;
@@ -113,7 +119,7 @@ namespace Permissions
 			[&CallbackName](const std::shared_ptr<PermissionGroupUpdatedCallback>& data) -> bool {return data->SubscriberUID == CallbackName; });
 
 		if (iter != permissionGroupUpdatedSubscribers.end())
-			permissionGroupUpdatedSubscribers.erase(std::remove(permissionGroupUpdatedSubscribers.begin(), permissionGroupUpdatedSubscribers.end(), *iter), permissionGroupUpdatedSubscribers.end());
+			permissionGroupUpdatedSubscribers.erase(iter);
 	}
 
 	/// <summary>
@@ -126,13 +132,14 @@ namespace Permissions
 		if (!IsPermissionCallbackThread())
 		{
 			std::lock_guard lock(notifications_mutex);
-			queued_notifications.emplace_back([eos_id, tribeid] { NotifySubscribers(eos_id, tribeid); });
+			if (callback_thread_id.load() != 0)
+				queued_notifications.emplace_back([eos_id, tribeid] { NotifySubscribers(eos_id, tribeid); });
 			return;
 		}
-		const auto snapshot = permissionGroupUpdatedSubscribers;
-		for (const auto& subscriber : snapshot)
+		for (const auto& entry : SnapshotCallbacks(permissionGroupUpdatedSubscribers))
 		{
-			if (std::find(permissionGroupUpdatedSubscribers.begin(), permissionGroupUpdatedSubscribers.end(), subscriber) != permissionGroupUpdatedSubscribers.end())
+			const auto subscriber = entry.lock();
+			if (subscriber && std::find(permissionGroupUpdatedSubscribers.begin(), permissionGroupUpdatedSubscribers.end(), subscriber) != permissionGroupUpdatedSubscribers.end())
 				subscriber->callback(eos_id, tribeid);
 		}
 	}
@@ -161,7 +168,7 @@ namespace Permissions
 			[&CallbackName](const std::shared_ptr<PermissionGroupUpdatedDetailedCallback>& data) -> bool {return data->SubscriberUID == CallbackName; });
 
 		if (iter != permissionGroupUpdatedDetailedSubscribers.end())
-			permissionGroupUpdatedDetailedSubscribers.erase(std::remove(permissionGroupUpdatedDetailedSubscribers.begin(), permissionGroupUpdatedDetailedSubscribers.end(), *iter), permissionGroupUpdatedDetailedSubscribers.end());
+			permissionGroupUpdatedDetailedSubscribers.erase(iter);
 	}
 
 	/// <summary>
@@ -178,13 +185,14 @@ namespace Permissions
 		if (!IsPermissionCallbackThread())
 		{
 			std::lock_guard lock(notifications_mutex);
-			queued_notifications.emplace_back([=] { NotifySubscribersDetailed(eosId, tribeId, groupChanged, bAddedGroup, bIsTimedGroup, bIsTribeGroup); });
+			if (callback_thread_id.load() != 0)
+				queued_notifications.emplace_back([=] { NotifySubscribersDetailed(eosId, tribeId, groupChanged, bAddedGroup, bIsTimedGroup, bIsTribeGroup); });
 			return;
 		}
-		const auto snapshot = permissionGroupUpdatedDetailedSubscribers;
-		for (const auto& subscriber : snapshot)
+		for (const auto& entry : SnapshotCallbacks(permissionGroupUpdatedDetailedSubscribers))
 		{
-			if (std::find(permissionGroupUpdatedDetailedSubscribers.begin(), permissionGroupUpdatedDetailedSubscribers.end(), subscriber) != permissionGroupUpdatedDetailedSubscribers.end())
+			const auto subscriber = entry.lock();
+			if (subscriber && std::find(permissionGroupUpdatedDetailedSubscribers.begin(), permissionGroupUpdatedDetailedSubscribers.end(), subscriber) != permissionGroupUpdatedDetailedSubscribers.end())
 				subscriber->callback(eosId, tribeId, groupChanged, bAddedGroup, bIsTimedGroup, bIsTribeGroup);
 		}
 	}
@@ -203,18 +211,29 @@ namespace Permissions
 
 		if (iter != playerPermissionCallbacks.end())
 		{
-			playerPermissionCallbacks.erase(std::remove(playerPermissionCallbacks.begin(), playerPermissionCallbacks.end(), *iter), playerPermissionCallbacks.end());
+			playerPermissionCallbacks.erase(iter);
 		}
 	}
+	void ClearPermissionCallbacks()
+	{
+		callback_thread_id.store(0);
+		{
+			std::lock_guard lock(notifications_mutex);
+			queued_notifications.clear();
+		}
+		permissionGroupUpdatedSubscribers.clear();
+		permissionGroupUpdatedDetailedSubscribers.clear();
+		playerPermissionCallbacks.clear();
+	}
+
 	TArray<FString> GetCallbackGroups(const FString& eos_id, int tribeId, bool isOnline) {
 		TArray<FString> groups;
 		if (!IsPermissionCallbackThread())
 			return groups;
-		const auto snapshot = playerPermissionCallbacks;
-		for (const auto& permissionCallback : snapshot)
+		for (const auto& entry : SnapshotCallbacks(playerPermissionCallbacks))
 		{
-			// onlyCheckOnline means "only ask this callback about online players", not "never ask it".
-			if ((permissionCallback->onlyCheckOnline && !isOnline) ||
+			const auto permissionCallback = entry.lock();
+			if (!permissionCallback || (permissionCallback->onlyCheckOnline && !isOnline) ||
 			    std::find(playerPermissionCallbacks.begin(), playerPermissionCallbacks.end(), permissionCallback) == playerPermissionCallbacks.end())
 				continue;
 

@@ -171,11 +171,9 @@ public:
     template <typename F>
     void push_task(const F &task)
     {
+        const std::scoped_lock lock(queue_mutex);
+        tasks.push(std::function<void()>(task));
         tasks_total++;
-        {
-            const std::scoped_lock lock(queue_mutex);
-            tasks.push(std::function<void()>(task));
-        }
     }
 
     /**
