@@ -219,6 +219,9 @@ namespace ArkShop::Kits
 
 	bool ChangeKitAmount(const FString& kit_name, int amount, const FString& eos_id)
 	{
+		if (!Registrations::IsActive())
+			return false;
+
 		// Exported, so nothing may throw into the calling plugin
 		try
 		{
@@ -294,6 +297,9 @@ namespace ArkShop::Kits
 
 	bool CanUseKit(AShooterPlayerController* player_controller, const FString& eos_id, const FString& kit_name)
 	{
+		if (!Registrations::IsActive())
+			return false;
+
 		// Exported, so nothing may throw into the calling plugin
 		try
 		{
@@ -866,6 +872,8 @@ namespace ArkShop::Kits
 	void Hook_AShooterCharacter_AuthPostSpawnInit(AShooterCharacter* _this)
 	{
 		AShooterCharacter_AuthPostSpawnInit_original(_this);
+		if (!Registrations::IsActive())
+			return;
 
 		AShooterPlayerController* player = AsaApi::GetApiUtils().FindControllerFromCharacter(static_cast<AShooterCharacter*>(_this));
 		if (player == nullptr)
