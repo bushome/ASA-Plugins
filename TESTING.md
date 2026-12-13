@@ -43,7 +43,7 @@ The kit logic, the command guard and the Discord payload were tested the same wa
 | Sell entries with `Gives` and `Commands` | In chat and from the ArkShopUI window, as a non-admin player | Items given; commands run as admin and admin is removed afterwards |
 | Kits that give nothing | Such a kit in the config, reload, then buy and redeem | Warning on load; ConfigError on purchase, before any points are taken |
 | `GachaResources` entries with a bad blueprint or amount | Gacha bought with an unknown blueprint, a text amount and an out-of-range amount (object form) | Gacha given; each bad entry skipped with its own log line |
-| `GachaResources` list form | Gacha bought with the list form | Pending |
+| `GachaResources` list form | Gacha bought with the list form: an unknown blueprint, an entry without a Quantity and an entry that isn't an object | Gacha given; each bad entry skipped with its position and reason |
 | nlohmann/json 3.12.0, build warnings | Clean build; the full plugin set rebuilt and run | All 28 plugins of the test server at the time loaded; buy, sell, redeem and a Tip4serv order worked |
 
 ## Permissions
