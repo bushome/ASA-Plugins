@@ -15,7 +15,7 @@ This is a maintained fork of [ArkServerApi/ASA-Plugins](https://github.com/ArkSe
 
 ### ArkShop
 - **Fixes (#26):** points are only taken when the balance covers them, in one statement; MySQL values are bound parameters; no points taken for nothing; kit data that couldn't be read is never saved; amount overflow, failed reloads and load failures fixed; exceptions kept out of commands and hooks; clearer messages when a purchase or trade fails. MariaDB Connector/C 3.4.11 (`MysqlSSL` / `MysqlSSLVerify` settings) and SQLite 3.54.1.
-- **1.82:** explorer notes that unlock for non-admin players (single notes and sets, a few per second); sell entries that give items (`Gives`) or run commands (`Commands`); kits that would give nothing are refused before payment; bad `GachaResources` entries are skipped instead of failing after payment.
+- **1.82:** explorer notes that unlock for non-admin players (single notes and sets, a few per second); sell entries that give items (`Gives`) or run commands (`Commands`); kits that would give nothing are refused before payment; bad `GachaResources` entries are skipped instead of failing after payment; `GachaResources` also takes a list of `{ "Blueprint", "Quantity" }` entries that fill the Gacha's resource slots in the order written (the older object form fills them in alphabetical order of the blueprint paths).
 
 ### Permissions
 - **Fixes (#25):** `RemoveGroup` crash, callback cache, sync failures, config load and MySQL safety; MariaDB Connector/C 3.4.11; SQLite 3.54.1.
