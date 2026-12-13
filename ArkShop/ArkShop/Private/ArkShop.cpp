@@ -6,6 +6,7 @@
 #include "Registrations.h"
 
 #include <fstream>
+#include <limits>
 
 #include <Permissions.h>
 #include <DBHelper.h>
@@ -725,10 +726,13 @@ void ArkShop::AddExplorerNote(const nlohmann::json& note, ShopCommand& out)
 		return;
 	}
 
-	const int index = note.get<int>();
-	if (index < 0)
-		throw std::invalid_argument("an explorer note index is negative");
-	out.note_indices.push_back(index);
+	if (!note.is_number_integer())
+		throw std::invalid_argument("an explorer note must be an integer index or a name");
+
+	const double index = note.get<double>();
+	if (index < 0 || index > (std::numeric_limits<int>::max)())
+		throw std::invalid_argument("an explorer note index is out of range");
+	out.note_indices.push_back(static_cast<int>(index));
 }
 
 // Every note of a set from the config's ExplorerNoteSets section

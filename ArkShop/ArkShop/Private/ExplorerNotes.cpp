@@ -6,6 +6,7 @@
 #include <unordered_set>
 
 #include "ArkShop.h"
+#include "Registrations.h"
 
 namespace ArkShop::ExplorerNotes
 {
@@ -91,7 +92,7 @@ namespace ArkShop::ExplorerNotes
 						const std::string name = notes.names.front();
 						notes.names.pop_front();
 						const int index = game_data->GetNamedExplorerNoteIndex(FName(name.c_str(), EFindName::FNAME_Find));
-						if (index < 0)
+						if (index < 0 || index >= note_count)
 							Log::GetLog()->warn("Explorer note '{}' is not known to this server build; not given to {}", name, iter->first);
 						else
 						{
@@ -104,8 +105,8 @@ namespace ArkShop::ExplorerNotes
 					{
 						const int index = notes.indices.front();
 						notes.indices.pop_front();
-						if (index >= note_count)
-							Log::GetLog()->warn("Explorer note {} is past the end of this server's list ({} notes); not given to {}", index, note_count, iter->first);
+						if (index < 0 || index >= note_count)
+							Log::GetLog()->warn("Explorer note {} is outside this server's list ({} notes); not given to {}", index, note_count, iter->first);
 						else
 						{
 							step.push_back(index);
@@ -119,17 +120,15 @@ namespace ArkShop::ExplorerNotes
 					// Calling it on the server does nothing; ClientUnlockExplorerNote asks the client to do it.
 					// One RPC per note, which is why a whole set at once can crash the client.
 					const bool show = notes.show_note && step.size() == 1;
-					for (std::size_t i = 0; i < step.size(); ++i)
+					auto global_notes = std::count_if(step.begin(), step.end(), [&step_per_map](int index) { return step_per_map.count(index) == 0; });
+					for (const int index : step)
 					{
-						// Save the player's data once per step, with its last note, rather than once per note
-						const bool save = i + 1 == step.size();
-						// Per-map notes are recorded on the server, in the player's data for this map. Saved each
-						// time: there are few of them, and a step's last note may be a global one.
+						// Per-map notes are saved on the server. Save the client's profile on its last global note.
 						// true: no explorer note XP buff for a note that was bought or given.
-						if (step_per_map.count(step[i]) != 0)
-							player->ServerUnlockPerMapExplorerNote_Implementation(step[i], true, true);
+						if (step_per_map.count(index) != 0)
+							player->ServerUnlockPerMapExplorerNote_Implementation(index, true, true);
 						else
-							player->ClientUnlockExplorerNote(step[i], show, save);
+							player->ClientUnlockExplorerNote(index, show, --global_notes == 0);
 					}
 
 					if (notes.indices.empty() && notes.names.empty())
@@ -147,13 +146,11 @@ namespace ArkShop::ExplorerNotes
 
 	void Init()
 	{
-		AsaApi::GetCommands().AddOnTimerCallback(timer_id, &Tick);
+		Registrations::Timer(timer_id, &Tick);
 	}
 
 	void Unload()
 	{
-		AsaApi::GetCommands().RemoveOnTimerCallback(timer_id);
-
 		for (const auto& [eos_id, notes] : pending)
 		{
 			Log::GetLog()->warn("Unloading: {} explorer notes queued for {} were not given", notes.indices.size() + notes.names.size(), eos_id);
