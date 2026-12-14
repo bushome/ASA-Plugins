@@ -988,6 +988,17 @@ namespace Permissions
 		rcon_connection->SendMessageW(rcon_packet->Id, 0, &reply);
 	}
 
+	// SqliteFastCommits: optional, default false (synchronous=FULL). Must be a boolean if present.
+	bool SqliteFastCommits(const nlohmann::json& settings)
+	{
+		const auto fast = settings.find("SqliteFastCommits");
+		if (fast == settings.end())
+			return false;
+		if (!fast->is_boolean())
+			throw std::runtime_error("config.json: SqliteFastCommits must be true or false");
+		return fast->get<bool>();
+	}
+
 	void Load()
 	{
 		Log::Get().Init("Permission");
@@ -1012,7 +1023,7 @@ namespace Permissions
 				config.value("MysqlTribesTable", "TribePermissions"));
 		}
 		else
-			database = std::make_unique<SqlLite>(config.value("DbPathOverride", ""));
+			database = std::make_unique<SqlLite>(config.value("DbPathOverride", ""), SqliteFastCommits(config));
 
 		database->Init();
 		lastDatabaseSyncTime = time(0);

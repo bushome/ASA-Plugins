@@ -8,21 +8,19 @@
 class SqlLite : public IDatabase
 {
 public:
-	explicit SqlLite(const std::string& path)
+	SqlLite(const std::string& path, bool fast_commits)
 		: db_(path.empty()
 				  ? Permissions::GetDbPath()
 				  : path, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE)
 	{
 		try
 		{
-			if (db_.execAndGet("PRAGMA journal_mode=WAL;").getString() == "wal")
-			{
-				// With WAL, NORMAL skips the flush to disk on every commit (it flushes at checkpoints instead).
-				// The database can't be corrupted by a crash or power loss; at worst the last few writes are lost.
-				// Group writes run on the game thread, so this keeps a slow disk from stalling the server on each one.
-				// Only with WAL: in the default rollback journal mode NORMAL can corrupt the database on power loss.
-				db_.exec("PRAGMA synchronous=NORMAL;");
-			}
+			// FULL (SQLite's default) flushes every commit to disk, so a group change that reported success survives
+			// a power loss or a Windows crash. SqliteFastCommits switches to NORMAL, which with WAL flushes only at
+			// checkpoints: faster on a slow disk, the database still can't be corrupted, but a power loss or OS crash
+			// can undo the last few group changes. Never NORMAL without WAL, where a power loss can corrupt the file.
+			const bool wal = db_.execAndGet("PRAGMA journal_mode=WAL;").getString() == "wal";
+			db_.exec(fast_commits && wal ? "PRAGMA synchronous=NORMAL;" : "PRAGMA synchronous=FULL;");
 
 			db_.exec("create table if not exists Players ("
 				"Id integer primary key autoincrement not null,"
