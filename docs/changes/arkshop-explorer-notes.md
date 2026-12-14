@@ -14,6 +14,15 @@ Shop items and kits can unlock explorer notes for players who aren't admins:
 
 After 1.82: a note index must be a whole number in range; a note outside this server's list is skipped with a log line; the client profile is saved once, with the last global note of each step; the queue's timer goes through the same registration list as the rest of the plugin.
 
+## How to verify it yourself
+
+Run on a test server, never live, with a copy of your database or a fresh one. Our runs used ASA game builds 97.21 to 101.26 with AsaApi 2.11 (this fork's builds); the steps hold on any build where the functions involved are unchanged.
+
+1. Add a shop item with `"ExplorerNote": <index>` and one with `"ExplorerNoteSet": "<set from ExplorerNoteSets>"`, reload, and buy both as a player who isn't an admin.
+2. **Official:** nothing unlocks for a player who isn't an admin. **Fork:** the single note unlocks and is shown; the set unlocks a few notes per second.
+3. On a Lost Colony or Dear Jane map, the per-map notes in `PerMapExplorerNotes` unlock as well.
+4. A set name that doesn't exist gives ConfigError on purchase, before any points are taken.
+
 ## Testing
 
 On a Lost Colony test server: single notes, a global set, the Lost Colony set and Dear Jane all unlock; a misspelled set gives ConfigError. After 1.82: items and kits that give notes, single notes and sets, passed again on the test server. See [TESTING.md](../../TESTING.md#arkshop).

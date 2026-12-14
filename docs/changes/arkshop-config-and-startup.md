@@ -16,6 +16,19 @@
 - Exported functions return safely while the plugin isn't active.
 - Export ordinals are pinned in `ArkShop.def` to the order of the official ArkShop release (1–18), with `RefundPoints` at 19 and `Plugin_Init` at 20, so plugins that import ArkShop's functions keep finding them.
 
+## How to verify it yourself
+
+Run on a test server, never live, with a copy of your database or a fresh one. Our runs used ASA game builds 97.21 to 101.26 with AsaApi 2.11 (this fork's builds); the steps hold on any build where the functions involved are unchanged.
+
+| Case | Official 1.81 | This fork |
+|---|---|---|
+| Add a syntax error to `ArkShop/config.json` (delete a comma), run `ArkShop.Reload`, then use a chat command such as `/points` | The reload fails and chat commands stop replying | The reload reports the error, and commands keep replying with the old settings |
+| Rename `config.json`, start the server | Crashes at `InitGame` | The server starts; ArkShop logs the error and doesn't load |
+| Point the MySQL settings at a database server that isn't running, start | Crashes at `InitGame` | The server starts; ArkShop logs the error and doesn't load |
+| `dumpbin /exports ArkShop.dll` | 1–18 in this order | The same 1–18, then `RefundPoints` 19 and `Plugin_Init` 20 |
+
+Restore your config afterwards.
+
 ## Testing
 
 - Reload with a syntax error, then a chat command: the official 1.81 build stopped replying; this build replies normally with the old settings kept.

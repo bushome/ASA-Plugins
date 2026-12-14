@@ -13,6 +13,14 @@
 - `Permissions.Reload` keeps the current settings if the file is bad.
 - The thread pool is created at the end of startup.
 
+## How to verify it yourself
+
+Run on a test server.
+
+1. Rename `Permissions/config.json` and start the server. **Fork:** the log says Permissions requires a readable, valid `config.json` and Permissions doesn't load (plugins that depend on it, such as ArkShop, don't load either). **1.21:** it started on defaults.
+2. Restore the file and start: Permissions loads.
+3. Add a syntax error and run `Permissions.Reload`: the reload is refused and the current settings stay.
+
 ## Testing
 
 1.21: boot with `config.json` renamed, then restored and reloaded: the server boots and reload works afterwards. The stricter rule after 1.21 still needs a boot test with a missing and a broken `config.json`. See [TESTING.md](../../TESTING.md#permissions).

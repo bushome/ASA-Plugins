@@ -10,6 +10,15 @@ On SQLite, the default backend, `GetGroupMembers` held the players lock and then
 
 The member list is built without taking the lock a second time.
 
+## How to verify it yourself
+
+Run on a test server, never live, with a copy of your database or a fresh one. Our runs used ASA game builds 97.21 to 101.26 with AsaApi 2.11 (this fork's builds); the steps hold on any build where the functions involved are unchanged.
+
+On SQLite (the default):
+
+1. Over RCON: `Permissions.AddGroup ZTest`, then `Permissions.RemoveGroup ZTest`.
+2. **Official:** the server crashes (unhandled C++ exception). **Fork:** the group is removed.
+
 ## Testing
 
 Official build: `Permissions.AddGroup ZTest`, then `Permissions.RemoveGroup ZTest` over RCON crashed the server (unhandled C++ exception). This build: the group is removed. See [TESTING.md](../../TESTING.md#permissions).

@@ -19,6 +19,18 @@
 - Credits that would pass 2,147,483,647 are refused, and `TotalSpent` stays in the `int` range on both backends.
 - MariaDB Connector/C 3.4.11, with the `MysqlSSL` and `MysqlSSLVerify` settings, and SQLite 3.54.1.
 
+## How to verify it yourself
+
+Run on a test server, never live, with a copy of your database or a fresh one. Our runs used ASA game builds 97.21 to 101.26 with AsaApi 2.11 (this fork's builds); the steps hold on any build where the functions involved are unchanged.
+
+1. **Unreadable kit data:** set a player's `Kits` value in the database to `{bad`, then `/buykit <kit>` or `/kit <kit>` as that player. **Official:** the kit data is replaced with defaults (used kits come back). **Fork:** "Your kit data couldn't be read", no points taken, and the row is unchanged.
+2. **Spending:** with a balance of exactly a kit's price, `/buykit` works once and the next attempt is refused with no change.
+3. **Escaping (MySQL):** a kit named `Bob's` can be bought and redeemed.
+4. **Trades:** `/trade <player> <amount>` moves the points; a trade larger than the balance changes nothing. On MySQL or MariaDB, `ALTER TABLE ArkShopPlayers ENGINE=MyISAM` (on a test database), then trade: refused, with an error in the log about the storage engine; change it back to `InnoDB` afterwards.
+5. **Balance limit:** set a player to 2,147,483,647 points and give them more (for example a timed reward): the credit is refused and the balance stays put.
+
+The atomic spend and parameter binding were also tested with a stand-alone harness of the database layer against MariaDB and SQLite. That harness will be added to the repository and linked here.
+
 ## Testing
 
 The database layer was compiled outside the game and run against MariaDB 10.11 with Connector/C 3.4.11 under three `sql_mode` settings: an id with `'` and `\` round-trips, an injection string matches nothing, the conditional spend allows the exact balance and refuses overspending, a 128 KB kit JSON and UTF-8 names round-trip, a missing table fails cleanly, and TLS settings work with and without TLS on the server. In game: buying, selling, kits, trades and the unreadable-kit case. See [TESTING.md](../../TESTING.md#arkshop).

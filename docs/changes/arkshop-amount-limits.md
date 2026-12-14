@@ -15,6 +15,16 @@
 
 Full reproduction steps will be published here on 13 January 2027. Until then, the problem is described in general terms only, because every server still running the official build (ArkShop 1.81) can be exploited by any player. The maintainers were notified on the original pull request.
 
+## How to verify it yourself
+
+Run on a test server, never live, with a copy of your database or a fresh one. Our runs used ASA game builds 97.21 to 101.26 with AsaApi 2.11 (this fork's builds); the steps hold on any build where the functions involved are unchanged.
+
+The limit itself (the overflow steps are in the Reproduction section above):
+
+1. Keep `General.MaxAmountPerCommand` at its default (1000).
+2. `/buy <item id> 1001`: refused with "The amount can't be higher than 1000", no points taken.
+3. `/buy <item id> 2`: works, and the balance changes by twice the price.
+
 ## Testing
 
 Against the official 1.81 build on a test server (SQLite and MariaDB): an overflowing amount on `/buy`, `/buykit` and `/sell` went through at the wrong price or payout on 1.81 and is refused with nothing changed on this build; an amount above the limit is refused with "The amount can't be higher than 1000"; normal purchases and sales cost and pay the same points as before. See [TESTING.md](../../TESTING.md#arkshop).

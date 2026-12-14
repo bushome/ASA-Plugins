@@ -21,6 +21,14 @@ When an admin logs in, Permissions adds them to `Admins`. This now goes through 
 
 Group writes run on the game thread. With WAL journaling, `synchronous=NORMAL` avoids a flush to disk on every commit; the database stays consistent after a crash or power loss, and at most the last few commits can be lost. After 1.21, `NORMAL` is set only when WAL mode is actually active, because in the default journal mode it could corrupt the database on power loss.
 
+## How to verify it yourself
+
+Run on a test server.
+
+1. **Timed groups:** `Permissions.AddTimed <id> <group> 1 0`, check `Permissions.PlayerGroups <id>`, then run the same command again while the group is active. The expiry moves later by 1 hour. **Official 1.2:** with a delay, for example `AddTimed <id> <group> 24 12` on an active group, the expiry moved by 36 hours.
+2. **Admin auto-add:** log in as an admin who isn't in `Admins`: they're added, and a plugin subscribed to the group-updated callback is told.
+3. **SQLite WAL:** `PRAGMA journal_mode;` on the database file (with DB Browser for SQLite or the `sqlite3` tool) reports `wal`.
+
 ## Testing
 
 On SQLite (fresh database) and MySQL: admin auto-add into `Admins`; extending a timed group (1 h + 1 h + 1 h with a 1 h delay gives 3 h); expiry and delayed activation; groups kept across a restart. After 1.21, extending an active group added exactly the new duration on the test server. See [TESTING.md](../../TESTING.md#permissions).

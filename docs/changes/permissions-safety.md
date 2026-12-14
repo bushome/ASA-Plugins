@@ -9,6 +9,14 @@
 - **Warnings:** tribe ids are parsed with range checks, so an out-of-range id is reported instead of silently wrapping; hour arguments go through a range-checked helper (0–87,600).
 - Each group's permission list is parsed once per permission check instead of twice.
 
+## How to verify it yourself
+
+1. On MySQL: `Permissions.AddGroup O'Test` works (official: the query fails).
+2. `Permissions.AddGroup A,B` or `A;B` is refused with a message.
+3. `/groups` as a player in a tribe lists only their own tribe's groups.
+
+The callback flag fix can't be shown on demand (the old behaviour depended on uninitialised memory); it was verified by reading the code.
+
 ## Testing
 
 A group named `O'Test` works on MySQL. A new group name with `,` or `;` is refused with a message. Regression on SQLite: `ListGroups`, admin auto-add and ArkShop permission checks. Tribe groups in `/groups` weren't tested, because the test cluster doesn't use tribe permissions. See [TESTING.md](../../TESTING.md#permissions).

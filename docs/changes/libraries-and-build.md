@@ -10,6 +10,12 @@
 
 License notices for everything compiled in are in each plugin's `THIRD-PARTY-NOTICES.md`.
 
+## How to verify it yourself
+
+1. Open an existing ArkShop or Permissions SQLite database with the new builds: it loads unchanged.
+2. On MySQL 8 or MariaDB 11.4 and later, both plugins connect over TLS; see `Permissions/Configs/notes.txt` for older MariaDB.
+3. The versions bundled are listed in each plugin's `THIRD-PARTY-NOTICES.md`.
+
 ## Testing
 
 The full plugin set was rebuilt and run with these libraries, including third-party plugins built against older headers; shop purchases, sales, kit redemption and a web store order worked. See [TESTING.md](../../TESTING.md).
