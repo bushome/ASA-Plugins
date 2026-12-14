@@ -127,5 +127,5 @@ jobs:
 
             Install: copy the plugin's folder from the zip into `ShooterGame\Binaries\Win64\ArkApi\Plugins`, keeping your own `config.json`. The `ONLY FOR DEVELOPERS` folder (Permissions) holds `Permissions.lib` for building other plugins; don't put it in `Plugins`, or the API will try to load it as a plugin.
 
-            See the [README](https://github.com/bushome/ASA-Plugins#about-this-fork) for what changed and the upstream pull requests.
+            See the [change pages](https://github.com/bushome/ASA-Plugins/blob/master/docs/changes/README.md) for what changed.
           files: ${{ steps.package.outputs.files }}

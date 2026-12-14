@@ -1,27 +1,48 @@
-# Ark Survival Ascended
+# ASA-Plugins
 
-This repository holds official and open-source plugins for ARK: Survival Ascended
+ArkShop and Permissions for **ARK: Survival Ascended**, maintained in this repository.
 
-Join the discord https://discord.gg/2uRNp99M9r
+This is an independently maintained fork of [ArkServerApi/ASA-Plugins](https://github.com/ArkServerApi/ASA-Plugins). It is not affiliated with the ArkServerApi team, and the changes in it are maintained here, separately from the upstream project. The plugins are built against the [AsaApi fork](https://github.com/bushome/AsaApi), whose releases include this Permissions build. The repository also carries the AdminPermissions and BabyStasisFix plugins from upstream.
 
-## About this fork
-
-This is a maintained fork of [ArkServerApi/ASA-Plugins](https://github.com/ArkServerApi/ASA-Plugins) with fixes and additions for **ArkShop** and **Permissions** that are offered upstream but not merged yet. The plugins are built against the [AsaApi fork](https://github.com/bushome/AsaApi), whose releases include this Permissions build.
-
-| Plugin | Version | Upstream pull requests |
+| Plugin | Released | In the source since |
 |---|---|---|
-| ArkShop | 1.82 | [#26](https://github.com/ArkServerApi/ASA-Plugins/pull/26) (fixes), [#27](https://github.com/ArkServerApi/ASA-Plugins/pull/27) (1.82 additions) |
-| Permissions | 1.21 | [#25](https://github.com/ArkServerApi/ASA-Plugins/pull/25) (fixes), [#27](https://github.com/ArkServerApi/ASA-Plugins/pull/27) (1.21 follow-ups) |
+| ArkShop | 1.82 | Startup and unload rework, atomic trades, explorer note checks, sale rollback, Gacha list form |
+| Permissions | 1.21 | Sync retry, stricter startup config, timed-group and WAL refinements |
+
+## Changes
+
+Each change has its own page in [docs/changes](docs/changes/README.md) with the problem, the change and the test results.
 
 ### ArkShop
-- **Fixes (#26):** points are only taken when the balance covers them, in one statement; MySQL values are bound parameters; no points taken for nothing; kit data that couldn't be read is never saved; amount overflow, failed reloads and load failures fixed; exceptions kept out of commands and hooks; clearer messages when a purchase or trade fails. MariaDB Connector/C 3.4.11 (`MysqlSSL` / `MysqlSSLVerify` settings) and SQLite 3.54.1.
-- **1.82:** explorer notes that unlock for non-admin players (single notes and sets, a few per second); sell entries that give items (`Gives`) or run commands (`Commands`); kits that would give nothing are refused before payment; bad `GachaResources` entries are skipped instead of failing after payment; `GachaResources` also takes a list of `{ "Blueprint", "Quantity" }` entries that fill the Gacha's resource slots in the order written (the older object form fills them in alphabetical order of the blueprint paths).
+
+**Bug fixes**
+
+- Amounts that overflowed in `/buy`, `/buykit` and `/sell` are refused; new `MaxAmountPerCommand` limit (default 1000). [Details](docs/changes/arkshop-amount-limits.md)
+- A failed reload keeps the old config; startup failures no longer crash the server or leave commands and hooks behind; export ordinals pinned to the official release. [Details](docs/changes/arkshop-config-and-startup.md)
+- Points only taken when the balance covers them, bound MySQL parameters, unreadable kit data never saved, trades in one transaction, balances kept in range; MariaDB Connector/C 3.4.11 and SQLite 3.54.1. [Details](docs/changes/arkshop-database-and-trades.md)
+
+**Additions**
+
+- Explorer notes from items and kits, for players who aren't admins (single notes and sets, a few per second). [Details](docs/changes/arkshop-explorer-notes.md)
+- Sell entries that give items (`Gives`) or run commands (`Commands`), rolled back if they can't complete. [Details](docs/changes/arkshop-sell-rewards.md)
+- Kits that would give nothing are refused before payment; `GachaResources` skips bad entries and takes a list that fills the Gacha's slots in the order written. [Details](docs/changes/arkshop-kits-and-gacha.md)
 
 ### Permissions
-- **Fixes (#25):** `RemoveGroup` crash, callback cache, sync failures, config load and MySQL safety; MariaDB Connector/C 3.4.11; SQLite 3.54.1.
-- **1.21:** admin auto-add notifies subscribed plugins, cheaper SQLite commits (WAL with `synchronous=NORMAL`), extending a running timed group adds only the active hours; SQLiteCpp 3.3.3. Database notes are in `Permissions/Configs/notes.txt` (MySQL 8 / MariaDB 11.4+ need TLS enabled on the server).
 
-Both plugins bundle nlohmann/json 3.12.0 and build with Visual Studio 2026 (v145 toolset).
+**Bug fixes**
+
+- `Permissions.RemoveGroup` no longer crashes the server on SQLite. [Details](docs/changes/permissions-removegroup-crash.md)
+- A failed sync keeps everyone's groups and is retried; syncs don't stall permission checks. [Details](docs/changes/permissions-sync.md)
+- SQL escaping, safe group names, permission callbacks and `/groups` fixed. [Details](docs/changes/permissions-safety.md)
+- No hang at boot from the worker thread; a bad config is reported instead of thrown. [Details](docs/changes/permissions-startup-and-config.md)
+
+**Behaviour and performance**
+
+- Extending an active timed group adds only the requested time; admin auto-add notifies subscribed plugins; cheaper SQLite commits with WAL. [Details](docs/changes/permissions-timed-groups-and-admins.md)
+
+### Both plugins
+
+- SQLite 3.54.1, MariaDB Connector/C 3.4.11, SQLiteCpp 3.4.0, nlohmann/json 3.12.0; Visual Studio 2026 (v145). [Details](docs/changes/libraries-and-build.md)
 
 ### Testing
 
@@ -40,4 +61,12 @@ The projects find AsaApi by a relative path, so clone the [AsaApi fork](https://
 2. Build `Permissions\Permissions.sln` (**Ark / x64**) first: ArkShop links `Permissions\out_lib\Permissions.lib`.
 3. Build `ArkShop\ArkShop.sln` (**Release / x64**).
 
-Ready-made zips are on this fork's [Releases](https://github.com/bushome/ASA-Plugins/releases) page.
+Ready-made zips are on this repository's [Releases](https://github.com/bushome/ASA-Plugins/releases) page.
+
+## Credits
+
+ArkShop and Permissions are published upstream by the `ArkServerApi` organization (originally Game Servers Hub). This fork builds on their work.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

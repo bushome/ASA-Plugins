@@ -2,7 +2,7 @@
 
 ## ASA and ASE records
 
-[ASA TESTING.md](https://github.com/bushome/ASA-Plugins/blob/master/TESTING.md#L43) records successful item and command rewards through chat and ArkShopUI as a non-admin player. [ASE TESTING.md](https://github.com/bushome/ASE-Plugins/blob/master/TESTING.md#L38) also covers successful item and command rewards, insufficient items, and invalid reward configuration. The later [ASE PR #3 review](https://github.com/ArkServerApi/ASE-Plugins/pull/3#discussion_r4770540855) covers recovery after a sale has begun, with a separate [live failed-payout case](https://github.com/ArkServerApi/ASE-Plugins/pull/3#discussion_r4771030653).
+[ASA TESTING.md](../TESTING.md#arkshop) records successful item and command rewards through chat and ArkShopUI as a non-admin player. [ASE TESTING.md](https://github.com/bushome/ASE-Plugins/blob/master/TESTING.md#L38) also covers successful item and command rewards, insufficient items, and invalid reward configuration. Later review of the ASE port covered recovery after a sale has begun, including a live failed-payout case.
 
 ## Live ASA baseline before the port
 

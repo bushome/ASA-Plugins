@@ -1,6 +1,6 @@
 # Testing
 
-How the ArkShop and Permissions changes in this fork were tested. Updated 2 December 2026.
+How the ArkShop and Permissions changes in this fork were tested. Updated 13 December 2026.
 
 Every build runs on a separate ASA test server before it goes live, with the live cluster's mods and full plugin set: ArkShopUI, a Tip4serv web store, and third-party plugins built against older API headers. Where a change fixes a crash or wrong result, it was reproduced on the official release build first. The full environment (game build, API build, every plugin and its version) is in the AsaApi fork's [TESTING.md](https://github.com/bushome/AsaApi/blob/master/TESTING.md).
 
@@ -8,7 +8,9 @@ Both plugins, ArkShop 1.82 and Permissions 1.21, run on the live cluster.
 
 ## ArkShop
 
-### Fixes (#26), official 1.81 build vs this change
+### Fixes, official 1.81 build vs this fork
+
+Details: [amount limits](docs/changes/arkshop-amount-limits.md), [config and startup](docs/changes/arkshop-config-and-startup.md), [database and trades](docs/changes/arkshop-database-and-trades.md).
 
 Test server, API 2.11, SQLite and MariaDB:
 
@@ -18,10 +20,10 @@ Test server, API 2.11, SQLite and MariaDB:
 | Amount above `MaxAmountPerCommand` | Accepted | "The amount can't be higher than 1000" |
 | Normal buy, kit buy and sell | Work | Work, same points |
 | `ArkShop.Reload` with a syntax error, then a chat command | No reply | Normal reply, old settings kept |
-| `config.json` missing at boot | Server crashes at `InitGame` | Boots, ArkShop logs that it is inactive |
-| Database unreachable at boot | Server crashes at `InitGame` | Boots, ArkShop logs that it is inactive |
+| `config.json` missing at boot | Server crashes at `InitGame` | 1.82: boots, ArkShop logs that it is inactive. After 1.82: retest pending (the plugin now reports the error and doesn't load) |
+| Database unreachable at boot | Server crashes at `InitGame` | 1.82: boots, ArkShop logs that it is inactive. After 1.82: retest pending |
 
-The rest of #26 (atomic spending, bound MySQL parameters, kit data safety, refunds, crash guards) was tested in two ways.
+The rest of these fixes (atomic spending, bound MySQL parameters, kit data safety, refunds, crash guards) was tested in two ways.
 
 **Off Windows**, the database layer was compiled with g++ and run against MariaDB 10.11 with Connector/C 3.4.11 built from source, under three `sql_mode` settings:
 - an id with `'` and `\` round-trips, and an injection string matches nothing;
@@ -35,7 +37,9 @@ The kit logic, the command guard and the Discord payload were tested the same wa
 
 **In game:** normal buying, selling, kits and trades, and the corrupt-kit case (`Your kit data couldn't be read` with the row left unchanged). The ASE port of the same code went through the full 35-case list in the [ASE-Plugins fork](https://github.com/bushome/ASE-Plugins/blob/master/TESTING.md).
 
-### 1.82 additions (#27)
+### 1.82 additions and later changes
+
+Details: [explorer notes](docs/changes/arkshop-explorer-notes.md), [sell rewards](docs/changes/arkshop-sell-rewards.md), [kits and Gacha](docs/changes/arkshop-kits-and-gacha.md).
 
 | Change | How | Result |
 |---|---|---|
@@ -46,15 +50,31 @@ The kit logic, the command guard and the Discord payload were tested the same wa
 | `GachaResources` list form | Gacha bought with the list form: an unknown blueprint, an entry without a Quantity and an entry that isn't an object | Gacha given; each bad entry skipped with its position and reason |
 | nlohmann/json 3.12.0, build warnings | Clean build; the full plugin set rebuilt and run | All 28 plugins of the test server at the time loaded; buy, sell, redeem and a Tip4serv order worked |
 
+### After 1.82 (13 December 2026)
+
+On the test server with the merged source:
+
+| Check | Result |
+|---|---|
+| Both plugins load | Passed |
+| Buying, kits, trades, timed rewards | Passed |
+| Explorer notes from shop items (single note and sets) | Passed |
+| `ArkShop.Reload` | Passed |
+| ArkShopUI with the pinned export ordinals | Loads, shows points and purchases |
+| Gacha with bad `GachaResources` entries, object and list form | See the 1.82 table above |
+| Permissions: extending an active timed group | Adds exactly the new duration |
+
 ## Permissions
 
-### Fixes (#25)
+### Fixes
+
+Details: [RemoveGroup crash](docs/changes/permissions-removegroup-crash.md), [sync](docs/changes/permissions-sync.md), [safety](docs/changes/permissions-safety.md), [startup and config](docs/changes/permissions-startup-and-config.md).
 
 | Case | How | Result |
 |---|---|---|
 | `RemoveGroup` crash | Official build: `Permissions.AddGroup ZTest`, then `Permissions.RemoveGroup ZTest` over RCON | Official: crash (unhandled C++ exception). Fixed: group removed |
 | Group names with `,` or `;` | Create one | Refused |
-| Missing or broken `config.json` | Boot with the file renamed, then restored and reloaded | Runs on defaults, server boots, reload works afterwards |
+| Missing or broken `config.json` | Boot with the file renamed, then restored and reloaded | 1.21: runs on defaults, server boots, reload works afterwards. After 1.21: retest pending (Permissions now reports the error and doesn't load) |
 | MariaDB connection, writes and cross-server sync | Against the live database | Passed |
 | MariaDB read failures during a sync (groups and players) | Separate test database | Current groups kept instead of being emptied |
 | Escaping | A group named `O'Test` | Works |
@@ -62,7 +82,9 @@ The kit logic, the command guard and the Discord payload were tested the same wa
 
 Not applicable here: tribe groups in `/groups`, since this cluster doesn't use tribe permissions.
 
-### 1.21 follow-ups (#27)
+### 1.21 follow-ups
+
+Details: [timed groups, admin auto-add and SQLite commits](docs/changes/permissions-timed-groups-and-admins.md).
 
 On SQLite (fresh database) and MySQL:
 - admin auto-add into `Admins`;
@@ -75,5 +97,5 @@ All passed.
 
 ## Not covered
 
-- ArkShop with the official ArkShopUI: it does not load next to a locally built `ArkShop.dll` (error 1114), so the window tests used the open-source ArkShopUI replacement (https://github.com/bushome/ArkShopUI).
+- Shop window tests used [ArkShopUI](https://github.com/bushome/ArkShopUI).
 - Trades between two real players on different maps; the same-map and offline paths were tested.
