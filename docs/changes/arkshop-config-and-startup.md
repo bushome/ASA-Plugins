@@ -11,7 +11,7 @@
 ## Change
 
 - The file is parsed into a separate object and swapped in only if it parsed; on a failed reload the old settings stay. Looking up a message no longer throws when `Messages` or an entry is missing.
-- Startup runs from `Plugin_Init`, not from the DLL's load routine. Every command, hook and timer is registered through one list, so a failure part-way removes everything added before it. The messaging manager is registered last. If startup fails, the reason is logged and the plugin doesn't load; the server keeps running.
+- Startup runs from `Plugin_Init`, not from the DLL's load routine. Every command, hook and timer is registered through one list, so a failure part-way removes everything added before it. The messaging manager is registered last. If startup fails, the reason is logged and the plugin doesn't load; the server keeps running. This is deliberate: running on defaults would open a fresh local database, so balances would read as 0 and purchases and rewards would be written where the rest of the cluster never sees them.
 - `Plugin_Unload` removes everything through the same list. If a hook can't be removed, unload reports it instead of leaving the plugin half-removed.
 - Exported functions return safely while the plugin isn't active.
 - Export ordinals are pinned in `ArkShop.def` to the order of the official ArkShop release (1–18), with `RefundPoints` at 19 and `Plugin_Init` at 20, so plugins that import ArkShop's functions keep finding them.

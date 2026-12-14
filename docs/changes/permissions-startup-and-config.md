@@ -9,7 +9,7 @@
 
 ## Change
 
-- After 1.21, startup runs from `Plugin_Init` and needs a readable, valid `config.json`. If it can't be read, the reason is logged and Permissions doesn't load; the server keeps running. (In 1.21 Permissions ran on default settings instead.)
+- After 1.21, startup runs from `Plugin_Init` and needs a readable, valid `config.json`. If it can't be read, the reason is logged and Permissions doesn't load; the server keeps running. (In 1.21 Permissions ran on default settings instead.) This is deliberate: on defaults, Permissions would open a fresh local SQLite database, so players on that map would lose their groups and any group changes would be written where the rest of the cluster never sees them.
 - `Permissions.Reload` keeps the current settings if the file is bad.
 - The thread pool is created at the end of startup.
 
