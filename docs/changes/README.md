@@ -22,6 +22,7 @@ New changes get a page here when they are added.
 - [SQL escaping, group names, callbacks and `/groups`](permissions-safety.md)
 - [Startup, config and the worker thread](permissions-startup-and-config.md)
 - [Timed groups, admin auto-add and SQLite commits](permissions-timed-groups-and-admins.md)
+- [First logins, resource ownership and reload](permissions-ownership-and-login.md)
 
 ## Both plugins
 

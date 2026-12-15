@@ -35,10 +35,12 @@ Each change has its own page in [docs/changes](docs/changes/README.md) with the 
 - A failed sync keeps everyone's groups and is retried; syncs don't stall permission checks. [Details](docs/changes/permissions-sync.md)
 - SQL escaping, safe group names, permission callbacks and `/groups` fixed. [Details](docs/changes/permissions-safety.md)
 - No hang at boot from the worker thread; a bad config is reported instead of thrown. [Details](docs/changes/permissions-startup-and-config.md)
+- Admins no longer lose their other groups on their first login on a map. [Details](docs/changes/permissions-ownership-and-login.md)
 
 **Behaviour and performance**
 
 - Extending an active timed group adds only the requested time; admin auto-add notifies subscribed plugins; cheaper SQLite commits with WAL. [Details](docs/changes/permissions-timed-groups-and-admins.md)
+- First logins don't wait on the database, players from other maps get their groups at once, and `Permissions.Reload` applies `ClusterSyncTime`. [Details](docs/changes/permissions-ownership-and-login.md)
 
 ### Both plugins
 

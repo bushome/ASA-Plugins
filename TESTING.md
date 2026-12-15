@@ -1,6 +1,6 @@
 # Testing
 
-How the ArkShop and Permissions changes in this fork were tested. Updated 13 December 2026.
+How the ArkShop and Permissions changes in this fork were tested. Updated 15 December 2026.
 
 Every build runs on a separate ASA test server before it goes live, with the live cluster's mods and full plugin set: ArkShopUI, a Tip4serv web store, and third-party plugins built against older API headers. Where a change fixes a crash or wrong result, it was reproduced on the official release build first. The full environment (game build, API build, every plugin and its version) is in the AsaApi fork's [TESTING.md](https://github.com/bushome/AsaApi/blob/master/TESTING.md).
 
@@ -74,7 +74,7 @@ Details: [RemoveGroup crash](docs/changes/permissions-removegroup-crash.md), [sy
 |---|---|---|
 | `RemoveGroup` crash | Official build: `Permissions.AddGroup ZTest`, then `Permissions.RemoveGroup ZTest` over RCON | Official: crash (unhandled C++ exception). Fixed: group removed |
 | Group names with `,` or `;` | Create one | Refused |
-| Missing or broken `config.json` | Boot with the file renamed, then restored and reloaded | 1.21: runs on defaults, server boots, reload works afterwards. After 1.21: retest pending (Permissions now reports the error and doesn't load) |
+| Missing or broken `config.json` | Boot with the file renamed, then restored and reloaded | 1.21: runs on defaults, server boots, reload works afterwards. After 1.21: see the next section |
 | MariaDB connection, writes and cross-server sync | Against the live database | Passed |
 | MariaDB read failures during a sync (groups and players) | Separate test database | Current groups kept instead of being emptied |
 | Escaping | A group named `O'Test` | Works |
@@ -94,6 +94,23 @@ On SQLite (fresh database) and MySQL:
 - groups kept across a restart.
 
 All passed.
+
+### After 1.21 (15 December 2026)
+
+Details: [first logins, resource ownership and reload](docs/changes/permissions-ownership-and-login.md).
+
+On the test server against a fresh MariaDB test database, logged in as an admin:
+
+| Case | How | Result |
+|---|---|---|
+| Player who exists on another map, first login here | `ClusterSyncTime` 3600, row inserted by hand with `Default,TestGroup,` after boot, then log in | Before the fix: row overwritten with `Admins,`. Fixed: `/groups` shows Default, TestGroup and Admins; the row reads `Default,TestGroup,Admins,` |
+| Brand-new player | Row deleted, server restarted, log in | One row, `Default,Admins,` |
+| `Permissions.Reload` applies `ClusterSyncTime` | 3600 changed to 20, then reload | Syncs follow the new interval |
+| Cross-server sync | Group added to the row in the database | Shows in `/groups` within one sync interval |
+| Database missing during syncs | Test database renamed, then renamed back | Each failed read logged; groups kept; syncs resume afterwards without a restart |
+| Connections refused, then allowed again | Test account locked, then unlocked | Syncs fail and keep the cache; after unlocking, syncs and `Permissions.Add` over RCON work without a restart |
+| Broken `config.json` | Comma removed, then boot | Parse error and startup error logged; Permissions inactive; server boots and accepts logins; dependent plugins load and log that Permissions is missing |
+| Shutdown | Several restarts during the tests | Clean |
 
 ## Not covered
 
