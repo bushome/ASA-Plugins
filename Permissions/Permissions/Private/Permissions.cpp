@@ -48,6 +48,13 @@ struct PermissionGroupUpdatedDetailedCallback
 
 namespace Permissions
 {
+	// Returned by the exported functions when Permissions failed to start: callers get an error or an
+	// empty list (no groups, so permission checks fail closed) instead of a crash.
+	std::optional<std::string> NotRunning()
+	{
+		return "Permissions is not running (see the Permissions log)";
+	}
+
 	std::atomic<DWORD> callback_thread_id{0};
 	std::mutex notifications_mutex;
 	std::deque<std::function<void()>> queued_notifications;
@@ -228,7 +235,7 @@ namespace Permissions
 
 	TArray<FString> GetCallbackGroups(const FString& eos_id, int tribeId, bool isOnline) {
 		TArray<FString> groups;
-		if (!IsPermissionCallbackThread())
+		if (!database || !IsPermissionCallbackThread())
 			return groups;
 		for (const auto& entry : SnapshotCallbacks(playerPermissionCallbacks))
 		{
@@ -264,6 +271,8 @@ namespace Permissions
 
 	TArray<FString> GetPlayerGroups(const FString& eos_id)
 	{
+		if (!database)
+			return {};
 		TArray<FString> groups = database->GetPlayerGroups(eos_id);
 		if (!IsPermissionCallbackThread())
 			return groups;
@@ -307,11 +316,15 @@ namespace Permissions
 
 	TArray<FString> GetTribeGroups(int tribeId)
 	{
+		if (!database)
+			return {};
 		return database->GetTribeGroups(tribeId);
 	}
 
 	TArray<FString> GetGroupPermissions(const FString& group)
 	{
+		if (!database)
+			return {};
 		if (group.IsEmpty())
 			return {};
 		return database->GetGroupPermissions(group);
@@ -319,11 +332,15 @@ namespace Permissions
 
 	TArray<FString> GetAllGroups()
 	{
+		if (!database)
+			return {};
 		return database->GetAllGroups();
 	}
 
 	TArray<FString> GetGroupMembers(const FString& group)
 	{
+		if (!database)
+			return {};
 		return database->GetGroupMembers(group);
 	}
 
@@ -355,6 +372,8 @@ namespace Permissions
 
 	std::optional<std::string> AddPlayerToGroup(const FString& eos_id, const FString& group)
 	{
+		if (!database)
+			return NotRunning();
 		auto returnvalue = database->AddPlayerToGroup(eos_id, group);
 		NotifySubscribers(eos_id, 0);
 		if (!returnvalue.has_value()) // no error occured
@@ -364,6 +383,8 @@ namespace Permissions
 
 	std::optional<std::string> RemovePlayerFromGroup(const FString& eos_id, const FString& group)
 	{
+		if (!database)
+			return NotRunning();
 		auto returnvalue = database->RemovePlayerFromGroup(eos_id, group);
 		NotifySubscribers(eos_id, 0);
 		if (!returnvalue.has_value()) // no error occured
@@ -373,6 +394,8 @@ namespace Permissions
 
 	std::optional<std::string> AddPlayerToTimedGroup(const FString& eos_id, const FString& group, int secs, int delaySecs)
 	{
+		if (!database)
+			return NotRunning();
 		auto returnvalue = database->AddPlayerToTimedGroup(eos_id, group, secs, delaySecs);
 		NotifySubscribers(eos_id, 0);
 		if(!returnvalue.has_value()) // no error occured
@@ -382,6 +405,8 @@ namespace Permissions
 
 	std::optional<std::string> RemovePlayerFromTimedGroup(const FString& eos_id, const FString& group)
 	{
+		if (!database)
+			return NotRunning();
 		auto returnvalue = database->RemovePlayerFromTimedGroup(eos_id, group);
 		NotifySubscribers(eos_id, 0);
 		if (!returnvalue.has_value()) // no error occured
@@ -391,6 +416,8 @@ namespace Permissions
 
 	std::optional<std::string> AddTribeToGroup(int tribeId, const FString& group)
 	{
+		if (!database)
+			return NotRunning();
 		auto returnvalue = database->AddTribeToGroup(tribeId, group);
 		NotifySubscribers(L"", tribeId);
 		if (!returnvalue.has_value()) // no error occured
@@ -400,6 +427,8 @@ namespace Permissions
 
 	std::optional<std::string> RemoveTribeFromGroup(int tribeId, const FString& group)
 	{
+		if (!database)
+			return NotRunning();
 		auto returnvalue = database->RemoveTribeFromGroup(tribeId, group);
 		NotifySubscribers(L"", tribeId);
 		if (!returnvalue.has_value()) // no error occured
@@ -409,6 +438,8 @@ namespace Permissions
 
 	std::optional<std::string> AddTribeToTimedGroup(int tribeId, const FString& group, int secs, int delaySecs)
 	{
+		if (!database)
+			return NotRunning();
 		auto returnvalue = database->AddTribeToTimedGroup(tribeId, group, secs, delaySecs);
 		NotifySubscribers(L"", tribeId);
 		if (!returnvalue.has_value()) // no error occured
@@ -418,6 +449,8 @@ namespace Permissions
 
 	std::optional<std::string> RemoveTribeFromTimedGroup(int tribeId, const FString& group)
 	{
+		if (!database)
+			return NotRunning();
 		auto returnvalue = database->RemoveTribeFromTimedGroup(tribeId, group);
 		NotifySubscribers(L"", tribeId);
 		if (!returnvalue.has_value()) // no error occured
@@ -427,11 +460,15 @@ namespace Permissions
 
 	std::optional<std::string> AddGroup(const FString& group)
 	{
+		if (!database)
+			return NotRunning();
 		return database->AddGroup(group);
 	}
 
 	std::optional<std::string> RemoveGroup(const FString& group)
 	{
+		if (!database)
+			return NotRunning();
 		return database->RemoveGroup(group);
 	}
 
@@ -466,11 +503,15 @@ namespace Permissions
 
 	std::optional<std::string> GroupGrantPermission(const FString& group, const FString& permission)
 	{
+		if (!database)
+			return NotRunning();
 		return database->GroupGrantPermission(group, permission);
 	}
 
 	std::optional<std::string> GroupRevokePermission(const FString& group, const FString& permission)
 	{
+		if (!database)
+			return NotRunning();
 		return database->GroupRevokePermission(group, permission);
 	}
 }

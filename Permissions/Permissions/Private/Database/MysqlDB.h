@@ -28,6 +28,10 @@ public:
 			options.port = port;
 			options.ssl_enforce = true;
 			options.ssl_verify_server_cert = false;
+			// Without these a MariaDB server that stops answering mid-query would block the calling thread
+			// indefinitely; game-thread writes would freeze the server.
+			options.read_timeout = 10;
+			options.write_timeout = 10;
 			options_ = options;
 
 			bool result = db_.open(options);
@@ -187,9 +191,10 @@ public:
 		TArray<FString> all_groups;
 		std::unordered_map<std::string, std::string> localGroups;
 
-		groupsMutex.lock();
-		localGroups = permissionGroups;
-		groupsMutex.unlock();
+		{
+			std::lock_guard lock(groupsMutex);
+			localGroups = permissionGroups;
+		}
 
 		for (auto& group : localGroups)
 			   {
@@ -204,9 +209,10 @@ public:
 		TArray<FString> members;
 		std::unordered_map<FString, CachedPermission, FStringHash, FStringEqual> localPlayers;
 
-		playersMutex.lock();
-		localPlayers = permissionPlayers;
-		playersMutex.unlock();
+		{
+			std::lock_guard lock(playersMutex);
+			localPlayers = permissionPlayers;
+		}
 
 		for (auto& players : localPlayers)
 		{
@@ -456,9 +462,10 @@ public:
 		TArray<TimedGroup> groups;
 		if (IsPlayerExists(eos_id))
 		{
-			playersMutex.lock();
-			groups = permissionPlayers[eos_id].TimedGroups;
-			playersMutex.unlock();
+			{
+				std::lock_guard lock(playersMutex);
+				groups = permissionPlayers[eos_id].TimedGroups;
+			}
 		}
 
 		// Pelayori 29-07-2025: Existing timed permissions timer extension
@@ -536,9 +543,11 @@ public:
 		if (!IsPlayerExists(eos_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
-		playersMutex.lock();
-		TArray<TimedGroup> groups = permissionPlayers[eos_id].TimedGroups;
-		playersMutex.unlock();
+		TArray<TimedGroup> groups;
+		{
+			std::lock_guard lock(playersMutex);
+			groups = permissionPlayers[eos_id].TimedGroups;
+		}
 
 		FString new_groups;
 
@@ -733,9 +742,10 @@ public:
 		TArray<TimedGroup> groups;
 		if (IsTribeExists(tribeId))
 		{
-			tribesMutex.lock();
-			groups = permissionTribes[tribeId].TimedGroups;
-			tribesMutex.unlock();
+			{
+				std::lock_guard lock(tribesMutex);
+				groups = permissionTribes[tribeId].TimedGroups;
+			}
 		}
 
 		// Pelayori 29-07-2025: Existing timed permissions timer extension
@@ -813,9 +823,11 @@ public:
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
-		tribesMutex.lock();
-		TArray<TimedGroup> groups = permissionTribes[tribeId].TimedGroups;
-		tribesMutex.unlock();
+		TArray<TimedGroup> groups;
+		{
+			std::lock_guard lock(tribesMutex);
+			groups = permissionTribes[tribeId].TimedGroups;
+		}
 
 		FString new_groups;
 
@@ -851,6 +863,15 @@ public:
 		}
 
 		return {};
+	}
+
+	// Called by the sync thread as it exits, so the connection it opened is closed on the same thread,
+	// before that thread unregisters from libmariadb.
+	void CloseSyncConnection() override
+	{
+		std::lock_guard<std::mutex> lg(syncMutex_);
+		sync_db_.close();
+		sync_db_open_ = false;
 	}
 
 	bool Init() override

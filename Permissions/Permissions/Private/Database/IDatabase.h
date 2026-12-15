@@ -47,6 +47,9 @@ public:
 
 	// False means a local write overlapped the snapshot and the caller should retry.
 	virtual bool Init() = 0;
+	// Closes any connection the sync thread opened. Called on that thread as it exits; a backend
+	// without a separate sync connection has nothing to close.
+	virtual void CloseSyncConnection() {}
 	// Each returns nullopt if the read failed, so a failed sync keeps the current cache instead of emptying it.
 	virtual std::optional<std::unordered_map<std::string, std::string>> InitGroups() = 0;
 	virtual std::optional<std::unordered_map<FString, CachedPermission, FStringHash, FStringEqual>> InitPlayers() = 0;

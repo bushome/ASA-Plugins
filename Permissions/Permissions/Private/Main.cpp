@@ -2,22 +2,27 @@
 
 #include "Database/SqlLiteDB.h"
 #include "Database/MysqlDB.h"
-#include "thread_pool.hpp"
 
 #include "Main.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <fstream>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+#include <thread>
+#include <vector>
 
 #include "../Public/Permissions.h"
 
 #include "Hooks.h"
 #include "Helper.h"
+#include "MysqlGuards.h"
+#include "PluginGuards.h"
 
 #pragma comment(lib, "AsaApi.lib")
 
-// Owns the background database sync outside the loader lock.
-std::unique_ptr<thread_pool> pool;
 namespace Permissions
 {
 	nlohmann::json config;
@@ -861,6 +866,30 @@ namespace Permissions
 	std::atomic<bool> syncInProgress{ false };
 	std::atomic<bool> syncRetryPending{ false };
 
+	// The background database sync. The worker sleeps until the timer asks for a sync, so it costs
+	// nothing while idle. thread is declared last, so it is stopped and joined before the mutex and
+	// condition variable it waits on are destroyed.
+	struct SyncWorker
+	{
+		std::mutex mutex;
+		std::condition_variable_any wake;
+		bool requested = false;
+		std::jthread thread;
+	};
+
+	// Everything Permissions registers or starts. Members are destroyed in reverse order: the
+	// commands and the timer are removed first, then the hooks, then the worker is stopped and
+	// joined. The database itself (Permissions::database) is reset after this in Plugin_Unload.
+	struct PluginState
+	{
+		SyncWorker sync;
+		Hooks::Installed hooks;
+		std::vector<PluginGuards::Registration> registrations;
+	};
+
+	// Set only once Plugin_Init has fully succeeded. Timer callbacks treat null as "not running".
+	std::unique_ptr<PluginState> state;
+
 	void LogDatabaseSyncFailure(const char* stage, const char* reason) noexcept
 	{
 		try
@@ -894,10 +923,40 @@ namespace Permissions
 		}
 	}
 
+	// Body of the sync thread. Waits for a request, runs the sync, and returns when the thread is
+	// asked to stop. With MySQL the thread registers with libmariadb for its whole life and closes
+	// its own sync connection before it unregisters.
+	void SyncLoop(std::stop_token stop, SyncWorker& worker, bool use_mysql)
+	{
+		std::optional<PluginGuards::MysqlThreadScope> mysql_thread;
+		if (use_mysql)
+			mysql_thread.emplace();
+
+		struct CloseSyncConnection
+		{
+			~CloseSyncConnection()
+			{
+				if (database)
+					database->CloseSyncConnection();
+			}
+		} close_sync;
+
+		while (true)
+		{
+			{
+				std::unique_lock lock(worker.mutex);
+				if (!worker.wake.wait(lock, stop, [&worker] { return worker.requested; }))
+					return; // stop requested
+				worker.requested = false;
+			}
+			RunDatabaseSync();
+		}
+	}
+
 	void DatabaseSync()
 	{
 		DrainPermissionNotifications();
-		if (!pool || (!syncRetryPending && difftime(time(0), lastDatabaseSyncTime) < SyncFrequency))
+		if (!state || (!syncRetryPending && difftime(time(0), lastDatabaseSyncTime) < SyncFrequency))
 			return;
 		lastDatabaseSyncTime = time(0);
 
@@ -906,20 +965,13 @@ namespace Permissions
 		if (!syncInProgress.compare_exchange_strong(expected, true))
 			return;
 		syncRetryPending.store(false);
-		try
+
+		auto& worker = state->sync;
 		{
-			pool->push_task(&RunDatabaseSync);
+			std::lock_guard lock(worker.mutex);
+			worker.requested = true;
 		}
-		catch (const std::exception& error)
-		{
-			syncInProgress.store(false);
-			LogDatabaseSyncFailure("could not be queued", error.what());
-		}
-		catch (...)
-		{
-			syncInProgress.store(false);
-			LogDatabaseSyncFailure("could not be queued", "unknown exception");
-		}
+		worker.wake.notify_one();
 	}
 
 	// Reads config.json. On failure, logs why and returns false, leaving the current settings untouched.
@@ -999,7 +1051,10 @@ namespace Permissions
 		return fast->get<bool>();
 	}
 
-	void Load()
+	// Reads the config, opens the database and builds everything Permissions registers. Returns the
+	// state only if every step succeeded; if one throws, what was already registered is removed again
+	// as the local state unwinds.
+	std::unique_ptr<PluginState> Load()
 	{
 		Log::Get().Init("Permission");
 
@@ -1028,94 +1083,91 @@ namespace Permissions
 		database->Init();
 		lastDatabaseSyncTime = time(0);
 
-		Hooks::Init();
+		auto built = std::make_unique<PluginState>();
 
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.Add", &AddPlayerToGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.Remove", &RemovePlayerFromGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.RemoveTimed", &RemovePlayerFromTimedGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.AddTimed", &AddPlayerToTimedGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.AddGroup", &AddGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.RemoveGroup", &RemoveGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.Grant", &GroupGrantPermissionCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.Revoke", &GroupRevokePermissionCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.PlayerGroups", &PlayerGroupsCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.GroupPermissions", &GroupPermissionsCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.ListGroups", &ListGroupsCmd);
+		// The worker only touches the SyncWorker it is given, which outlives it: the thread is that
+		// object's last member, so it is joined before the rest of it is destroyed.
+		SyncWorker* worker = &built->sync;
+		const bool use_mysql = config.value("UseMysql", false);
+		worker->thread = PluginGuards::StartThread("Permissions sync",
+			[worker, use_mysql](std::stop_token stop) { SyncLoop(stop, *worker, use_mysql); });
 
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.AddTribe", &AddTribeToGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.RemoveTribe", &RemoveTribeFromGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.RemoveTribeTimed", &RemoveTribeFromTimedGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.AddTribeTimed", &AddTribeToTimedGroupCmd);
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.TribeGroups", &TribeGroupsCmd);
+		built->hooks = Hooks::Install();
 
-		AsaApi::GetCommands().AddRconCommand("Permissions.Add", &AddPlayerToGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.Remove", &RemovePlayerFromGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.AddTimed", &AddPlayerToTimedGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.RemoveTimed", &RemovePlayerFromTimedGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.AddGroup", &AddGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.RemoveGroup", &RemoveGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.Grant", &GroupGrantPermissionRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.Revoke", &GroupRevokePermissionRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.PlayerGroups", &PlayerGroupsRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.GroupPermissions", &GroupPermissionsRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.ListGroups", &ListGroupsRcon);
+		auto& registrations = built->registrations;
+		registrations.reserve(40);
 
-		AsaApi::GetCommands().AddRconCommand("Permissions.AddTribe", &AddTribeToGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.RemoveTribe", &RemoveTribeFromGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.AddTribeTimed", &AddTribeToTimedGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.RemoveTribeTimed", &RemoveTribeFromTimedGroupRcon);
-		AsaApi::GetCommands().AddRconCommand("Permissions.TribeGroups", &TribeGroupsRcon);
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.Add", &AddPlayerToGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.Remove", &RemovePlayerFromGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.RemoveTimed", &RemovePlayerFromTimedGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.AddTimed", &AddPlayerToTimedGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.AddGroup", &AddGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.RemoveGroup", &RemoveGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.Grant", &GroupGrantPermissionCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.Revoke", &GroupRevokePermissionCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.PlayerGroups", &PlayerGroupsCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.GroupPermissions", &GroupPermissionsCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.ListGroups", &ListGroupsCmd));
 
-		AsaApi::GetCommands().AddConsoleCommand("Permissions.Reload", &ReloadConfig);
-		AsaApi::GetCommands().AddRconCommand("Permissions.Reload", &ReloadConfigRcon);
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.AddTribe", &AddTribeToGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.RemoveTribe", &RemoveTribeFromGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.RemoveTribeTimed", &RemoveTribeFromTimedGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.AddTribeTimed", &AddTribeToTimedGroupCmd));
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.TribeGroups", &TribeGroupsCmd));
 
-		AsaApi::GetCommands().AddChatCommand("/groups", &ShowMyGroupsChat);
+		registrations.push_back(PluginGuards::RconCommand("Permissions.Add", &AddPlayerToGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.Remove", &RemovePlayerFromGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.AddTimed", &AddPlayerToTimedGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.RemoveTimed", &RemovePlayerFromTimedGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.AddGroup", &AddGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.RemoveGroup", &RemoveGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.Grant", &GroupGrantPermissionRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.Revoke", &GroupRevokePermissionRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.PlayerGroups", &PlayerGroupsRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.GroupPermissions", &GroupPermissionsRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.ListGroups", &ListGroupsRcon));
 
-		AsaApi::GetCommands().AddOnTimerCallback("DatabaseSync", &DatabaseSync);
+		registrations.push_back(PluginGuards::RconCommand("Permissions.AddTribe", &AddTribeToGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.RemoveTribe", &RemoveTribeFromGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.AddTribeTimed", &AddTribeToTimedGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.RemoveTribeTimed", &RemoveTribeFromTimedGroupRcon));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.TribeGroups", &TribeGroupsRcon));
 
-		pool = std::make_unique<thread_pool>(1, 20000);
+		registrations.push_back(PluginGuards::ConsoleCommand("Permissions.Reload", &ReloadConfig));
+		registrations.push_back(PluginGuards::RconCommand("Permissions.Reload", &ReloadConfigRcon));
+
+		registrations.push_back(PluginGuards::ChatCommand("/groups", &ShowMyGroupsChat));
+
+		registrations.push_back(PluginGuards::TimerCallback("DatabaseSync", &DatabaseSync));
+
+		return built;
 	}
 }
 
 extern "C" __declspec(dllexport) void Plugin_Init()
 {
-	if (!pool)
+	if (Permissions::state)
+		return;
+
+	Permissions::SetPermissionCallbackThread();
+
+	// Plugin_Init is extern "C", so no exception may leave it. A failed startup is logged and rolled
+	// back here instead: Load's local state has already removed its registrations and joined the
+	// worker, and the database is closed. The plugin then stays loaded but inactive.
+	PluginGuards::Guarded("Permissions startup", []
 	{
-		Permissions::SetPermissionCallbackThread();
-		Permissions::Load();
-	}
+		Permissions::state = Permissions::Load();
+	}, []
+	{
+		Permissions::ClearPermissionCallbacks();
+		Permissions::database.reset();
+	});
 }
 
 extern "C" __declspec(dllexport) void Plugin_Unload()
 {
-	auto& commands = AsaApi::GetCommands();
-	commands.RemoveOnTimerCallback("DatabaseSync");
-	Permissions::Hooks::Unload();
-	for (const auto* name : {
-		"Permissions.Add",
-		"Permissions.Remove",
-		"Permissions.RemoveTimed",
-		"Permissions.AddTimed",
-		"Permissions.AddGroup",
-		"Permissions.RemoveGroup",
-		"Permissions.Grant",
-		"Permissions.Revoke",
-		"Permissions.PlayerGroups",
-		"Permissions.GroupPermissions",
-		"Permissions.ListGroups",
-		"Permissions.AddTribe",
-		"Permissions.RemoveTribe",
-		"Permissions.RemoveTribeTimed",
-		"Permissions.AddTribeTimed",
-		"Permissions.TribeGroups",
-		"Permissions.Reload",
-	})
-	{
-		commands.RemoveConsoleCommand(name);
-		commands.RemoveRconCommand(name);
-	}
-	commands.RemoveChatCommand("/groups");
-	pool.reset();
+	// Removes the commands, timer and hooks, then stops and joins the sync worker.
+	Permissions::state.reset();
 	Permissions::ClearPermissionCallbacks();
 	Permissions::database.reset();
 }

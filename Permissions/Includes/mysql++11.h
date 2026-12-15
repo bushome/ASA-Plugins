@@ -768,6 +768,8 @@ namespace daotk {
 			unsigned long client_flag;
 			bool ssl_enforce;
 			bool ssl_verify_server_cert;
+			unsigned int read_timeout = 0;	// seconds; 0 = libmariadb default (no limit)
+			unsigned int write_timeout = 0;	// seconds; 0 = libmariadb default (no limit)
 		};
 
 
@@ -797,6 +799,8 @@ namespace daotk {
 				if (!options.charset.empty()) mysql_options(my_conn, MYSQL_SET_CHARSET_NAME, options.charset.c_str());
 				if (!options.init_command.empty()) mysql_options(my_conn, MYSQL_INIT_COMMAND, options.init_command.c_str());
 				if (options.timeout > 0) mysql_options(my_conn, MYSQL_OPT_CONNECT_TIMEOUT, (char*)&options.timeout);
+				if (options.read_timeout > 0) mysql_options(my_conn, MYSQL_OPT_READ_TIMEOUT, &options.read_timeout);
+				if (options.write_timeout > 0) mysql_options(my_conn, MYSQL_OPT_WRITE_TIMEOUT, &options.write_timeout);
 
 				bool ssl_enforce = options.ssl_enforce;
 				mysql_options(my_conn, MYSQL_OPT_SSL_ENFORCE, &ssl_enforce);

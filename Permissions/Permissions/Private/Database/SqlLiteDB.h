@@ -426,9 +426,10 @@ public:
 		TArray<TimedGroup> groups;
 		if (IsPlayerExists(eos_id))
 		{
-			playersMutex.lock();
-			groups = permissionPlayers[eos_id].TimedGroups;
-			playersMutex.unlock();
+			{
+				std::lock_guard lock(playersMutex);
+				groups = permissionPlayers[eos_id].TimedGroups;
+			}
 		}
 
 		// Pelayori 29-07-2025: Existing timed permissions timer extension
@@ -504,9 +505,11 @@ public:
 		if (!IsPlayerExists(eos_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
-		playersMutex.lock();
-		TArray<TimedGroup> groups = permissionPlayers[eos_id].TimedGroups;
-		playersMutex.unlock();
+		TArray<TimedGroup> groups;
+		{
+			std::lock_guard lock(playersMutex);
+			groups = permissionPlayers[eos_id].TimedGroups;
+		}
 
 		FString new_groups;
 		int32 groupIndex = INDEX_NONE;
@@ -693,9 +696,10 @@ public:
 		TArray<TimedGroup> groups;
 		if (IsTribeExists(tribeId))
 		{
-			tribesMutex.lock();
-			groups = permissionTribes[tribeId].TimedGroups;
-			tribesMutex.unlock();
+			{
+				std::lock_guard lock(tribesMutex);
+				groups = permissionTribes[tribeId].TimedGroups;
+			}
 		}
 
 		// Pelayori 29-07-2025: Existing timed permissions timer extension
@@ -771,9 +775,11 @@ public:
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
-		tribesMutex.lock();
-		TArray<TimedGroup> groups = permissionTribes[tribeId].TimedGroups;
-		tribesMutex.unlock();
+		TArray<TimedGroup> groups;
+		{
+			std::lock_guard lock(tribesMutex);
+			groups = permissionTribes[tribeId].TimedGroups;
+		}
 
 		FString new_groups;
 		int32 groupIndex = INDEX_NONE;
