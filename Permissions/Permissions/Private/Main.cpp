@@ -861,8 +861,10 @@ namespace Permissions
 		player_controller->GetUniqueNetIdAsString(&eos_id);
 
 		FString groups_str = GetPlayerGroupsStr(*eos_id, true);
+		if (const auto reason = database ? database->UnavailableReason() : std::nullopt)
+			groups_str = FString(reason->c_str()) + L"\n" + groups_str;
 
-		AsaApi::GetApiUtils().SendChatMessage(player_controller, L"Permissions", *groups_str);
+		AsaApi::GetApiUtils().SendChatMessage(player_controller, L"Permissions", L"{}", *groups_str);
 	}
 
 	std::atomic<bool> syncInProgress{ false };

@@ -374,6 +374,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		auto returnvalue = database->AddPlayerToGroup(eos_id, group);
 		NotifySubscribers(eos_id, 0);
 		if (!returnvalue.has_value()) // no error occured
@@ -385,6 +387,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		auto returnvalue = database->RemovePlayerFromGroup(eos_id, group);
 		NotifySubscribers(eos_id, 0);
 		if (!returnvalue.has_value()) // no error occured
@@ -396,6 +400,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		auto returnvalue = database->AddPlayerToTimedGroup(eos_id, group, secs, delaySecs);
 		NotifySubscribers(eos_id, 0);
 		if(!returnvalue.has_value()) // no error occured
@@ -407,6 +413,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		auto returnvalue = database->RemovePlayerFromTimedGroup(eos_id, group);
 		NotifySubscribers(eos_id, 0);
 		if (!returnvalue.has_value()) // no error occured
@@ -418,6 +426,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		auto returnvalue = database->AddTribeToGroup(tribeId, group);
 		NotifySubscribers(L"", tribeId);
 		if (!returnvalue.has_value()) // no error occured
@@ -429,6 +439,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		auto returnvalue = database->RemoveTribeFromGroup(tribeId, group);
 		NotifySubscribers(L"", tribeId);
 		if (!returnvalue.has_value()) // no error occured
@@ -440,6 +452,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		auto returnvalue = database->AddTribeToTimedGroup(tribeId, group, secs, delaySecs);
 		NotifySubscribers(L"", tribeId);
 		if (!returnvalue.has_value()) // no error occured
@@ -451,6 +465,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		auto returnvalue = database->RemoveTribeFromTimedGroup(tribeId, group);
 		NotifySubscribers(L"", tribeId);
 		if (!returnvalue.has_value()) // no error occured
@@ -462,6 +478,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		return database->AddGroup(group);
 	}
 
@@ -469,6 +487,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		return database->RemoveGroup(group);
 	}
 
@@ -505,6 +525,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		return database->GroupGrantPermission(group, permission);
 	}
 
@@ -512,6 +534,8 @@ namespace Permissions
 	{
 		if (!database)
 			return NotRunning();
+		if (auto reason = database->UnavailableReason())
+			return reason;
 		return database->GroupRevokePermission(group, permission);
 	}
 }
