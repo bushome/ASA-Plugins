@@ -1008,6 +1008,8 @@ namespace Permissions
 	}
 
 	// Reads config.json. On failure, logs why and returns false, leaving the current settings untouched.
+	// Permissions.Reload applies the message settings and ClusterSyncTime; the database settings are
+	// only read at startup.
 	bool ReadConfig()
 	{
 		nlohmann::json loaded;
@@ -1030,12 +1032,14 @@ namespace Permissions
 			const bool asNotification = loaded.value("SendMessagesAsNotification", false);
 			const float textSize = loaded.value("TextSize", 1.5f);
 			const float displayTime = loaded.value("DisplayTime", 3.0f);
+			const int syncFrequency = (std::max)(loaded.value("ClusterSyncTime", 60), 20); // (std::max): Windows.h defines max
 
 			config = std::move(loaded);
 			HideAllPlayerSuccessMessages = hideAll;
 			SendMessagesAsNotification = asNotification;
 			TextSize = textSize;
 			DisplayTime = displayTime;
+			SyncFrequency = syncFrequency; // read by DatabaseSync on the next timer tick
 			return true;
 		}
 		catch (const std::exception& error)
@@ -1093,10 +1097,6 @@ namespace Permissions
 
 		if (!ReadConfig())
 			throw std::runtime_error("Permissions requires a readable, valid config.json");
-
-		SyncFrequency = config.value("ClusterSyncTime", 60);
-		if (SyncFrequency < 20)
-			SyncFrequency = 20;
 
 		if (config.value("UseMysql", false))
 		{
