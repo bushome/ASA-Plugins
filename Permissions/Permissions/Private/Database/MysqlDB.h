@@ -876,21 +876,54 @@ public:
 
 	bool Init() override
 	{
-		// Sync reads use their own connection. Init runs on the thread pool while the game thread writes through
+		// Sync reads use their own connection. Init runs on the sync thread while the game thread writes through
 		// db_, and a MySQL connection can't be shared between threads: daotk only locks around sending the query,
 		// not around reading the result.
 		std::lock_guard<std::mutex> lg(syncMutex_);
-		if (!sync_db_open_)
+		if (!OpenSyncConnection())
 		{
-			sync_db_open_ = sync_db_.open(options_);
-			if (!sync_db_open_)
-			{
-				Log::GetLog()->error("({} {}) Couldn't open the sync connection, keeping the current cache", __FILE__, __FUNCTION__);
-				return true;
-			}
+			Log::GetLog()->error("({} {}) Couldn't open the sync connection, keeping the current cache", __FILE__, __FUNCTION__);
+			return true;
 		}
 
 		return ReadAndApplySync();
+	}
+
+	bool EnsurePlayer(const FString& eos_id) override
+	{
+		std::lock_guard<std::mutex> lg(syncMutex_);
+		if (!OpenSyncConnection())
+		{
+			Log::GetLog()->error("({} {}) Couldn't open the sync connection to add player {}", __FILE__, __FUNCTION__, eos_id.ToString());
+			return false;
+		}
+
+		try
+		{
+			const std::string id = Esc(eos_id.ToString());
+
+			// INSERT IGNORE: the player may already exist from another map in the cluster.
+			sync_db_.query(fmt::format("INSERT IGNORE INTO {} (EOS_Id, PermissionGroups) VALUES ('{}', 'Default,');", table_players_, id));
+
+			std::optional<CachedPermission> row;
+			sync_db_.query(fmt::format("SELECT PermissionGroups, TimedPermissionGroups FROM {} WHERE EOS_Id = '{}';", table_players_, id))
+				.each([&row](std::string groups, std::string timedGroups)
+					{
+						row.emplace(FString(groups.c_str()), FString(timedGroups.c_str()));
+						return false;
+					});
+			if (!row)
+				return false;
+
+			std::lock_guard<std::mutex> players(playersMutex);
+			permissionPlayers.try_emplace(eos_id, std::move(*row));
+			return true;
+		}
+		catch (const std::exception& exception)
+		{
+			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return false;
+		}
 	}
 
 	std::optional<std::unordered_map<std::string, std::string>> InitGroups() override
@@ -988,6 +1021,14 @@ private:
 	}
 
 	daotk::mysql::connection db_;
+	// Opens the sync thread's connection if it isn't open yet. Call with syncMutex_ held.
+	bool OpenSyncConnection()
+	{
+		if (!sync_db_open_)
+			sync_db_open_ = sync_db_.open(options_);
+		return sync_db_open_;
+	}
+
 	daotk::mysql::connection sync_db_;
 	daotk::mysql::connect_options options_;
 	std::mutex syncMutex_;

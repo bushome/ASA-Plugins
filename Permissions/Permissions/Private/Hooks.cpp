@@ -20,8 +20,9 @@ namespace Permissions::Hooks
 			FString eos_id;
 			new_player->GetUniqueNetIdAsString(&eos_id);
 
-			if (!database->IsPlayerExists(*eos_id) && !database->AddPlayer(*eos_id))
-				Log::GetLog()->error("({} {}) Couldn't add player", __FILE__, __FUNCTION__);
+			// The database write happens on the sync thread; the game thread never waits on it here.
+			if (!database->IsPlayerExists(eos_id))
+				RequestNewPlayer(eos_id);
 		}, [] {});
 
 		return AShooterGameMode_HandleNewPlayer_original(_this, new_player, player_data, player_character,

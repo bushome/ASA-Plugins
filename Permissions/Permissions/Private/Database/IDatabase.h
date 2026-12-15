@@ -50,6 +50,10 @@ public:
 	// Closes any connection the sync thread opened. Called on that thread as it exits; a backend
 	// without a separate sync connection has nothing to close.
 	virtual void CloseSyncConnection() {}
+	// Runs on the sync thread for a player who logged in but is not in the cache: creates their row if
+	// it is missing (another map may already have it), reads it back and adds it to the cache, unless
+	// the game thread added the player in the meantime. Returns false if the player could not be read.
+	virtual bool EnsurePlayer(const FString& eos_id) = 0;
 	// Each returns nullopt if the read failed, so a failed sync keeps the current cache instead of emptying it.
 	virtual std::optional<std::unordered_map<std::string, std::string>> InitGroups() = 0;
 	virtual std::optional<std::unordered_map<FString, CachedPermission, FStringHash, FStringEqual>> InitPlayers() = 0;

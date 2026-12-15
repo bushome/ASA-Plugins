@@ -5,6 +5,7 @@
 
 #include "Main.h"
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <fstream>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <stop_token>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "../Public/Permissions.h"
@@ -874,6 +876,7 @@ namespace Permissions
 		std::mutex mutex;
 		std::condition_variable_any wake;
 		bool requested = false;
+		std::vector<FString> new_players; // logged-in players not yet in the cache
 		std::jthread thread;
 	};
 
@@ -943,14 +946,44 @@ namespace Permissions
 
 		while (true)
 		{
+			std::vector<FString> players;
+			bool sync = false;
 			{
 				std::unique_lock lock(worker.mutex);
-				if (!worker.wake.wait(lock, stop, [&worker] { return worker.requested; }))
+				if (!worker.wake.wait(lock, stop, [&worker] { return worker.requested || !worker.new_players.empty(); }))
 					return; // stop requested
-				worker.requested = false;
+				players.swap(worker.new_players);
+				sync = std::exchange(worker.requested, false);
 			}
-			RunDatabaseSync();
+
+			// New players first, so a sync that follows already sees their rows.
+			for (const auto& eos_id : players)
+			{
+				PluginGuards::Guarded("Permissions new player", [&eos_id]
+				{
+					if (!database->EnsurePlayer(eos_id))
+						Log::GetLog()->error("Permissions: couldn't add player {}", eos_id.ToString());
+				}, [] {});
+			}
+
+			if (sync)
+				RunDatabaseSync();
 		}
+	}
+
+	void RequestNewPlayer(const FString& eos_id)
+	{
+		if (!state)
+			return; // not running; the player is queued again on their next login
+
+		auto& worker = state->sync;
+		{
+			std::lock_guard lock(worker.mutex);
+			if (std::find(worker.new_players.begin(), worker.new_players.end(), eos_id) != worker.new_players.end())
+				return;
+			worker.new_players.push_back(eos_id);
+		}
+		worker.wake.notify_one();
 	}
 
 	void DatabaseSync()

@@ -813,6 +813,36 @@ public:
 		return {};
 	}
 
+	bool EnsurePlayer(const FString& eos_id) override
+	{
+		try
+		{
+			const std::string id = eos_id.ToString();
+
+			// EOS_Id has no unique index in this table, so insert only when no row exists yet.
+			SQLite::Statement insert(db_, "INSERT INTO Players (EOS_Id, Groups) SELECT ?, 'Default,' "
+				"WHERE NOT EXISTS (SELECT 1 FROM Players WHERE EOS_Id = ?);");
+			insert.bind(1, id);
+			insert.bind(2, id);
+			insert.exec();
+
+			SQLite::Statement select(db_, "SELECT Groups, TimedGroups FROM Players WHERE EOS_Id = ?;");
+			select.bind(1, id);
+			if (!select.executeStep())
+				return false;
+			CachedPermission row(FString(select.getColumn(0).getText()), FString(select.getColumn(1).getText()));
+
+			std::lock_guard<std::mutex> players(playersMutex);
+			permissionPlayers.try_emplace(eos_id, std::move(row));
+			return true;
+		}
+		catch (const std::exception& exception)
+		{
+			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return false;
+		}
+	}
+
 	bool Init() override
 	{
 		// Read everything without holding the cache locks, then swap. A table that failed to read keeps its current cache.
