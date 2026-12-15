@@ -91,19 +91,19 @@ public:
 		return found;
 	}
 
+	// For a player who is not in the cache: creates their row if it is missing and loads it, so the write
+	// that follows (AddPlayerToGroup, for example) keeps the groups they already have.
 	bool AddPlayer(const FString& eos_id) override
 	{
 		const LocalWrite write(*this);
 		try
 		{
-			SQLite::Statement query(db_, "INSERT INTO Players (EOS_Id, Groups) VALUES (?, ?);");
-			query.bind(1, eos_id.ToString());
-			query.bind(2, "Default,");
-			query.exec();
+			auto row = CreateAndReadPlayer(eos_id);
+			if (!row)
+				return false;
 
 			std::lock_guard<std::mutex> lg(playersMutex);
-			permissionPlayers[eos_id] = CachedPermission("Default,", "");
-
+			permissionPlayers[eos_id] = std::move(*row);
 			return true;
 		}
 		catch (const std::exception& exception)
@@ -111,8 +111,6 @@ public:
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
 			return false;
 		}
-
-		return false;
 	}
 
 	bool IsGroupExists(const FString& group) override
@@ -813,27 +811,35 @@ public:
 		return {};
 	}
 
+	// Creates the player's row if it is missing, then reads it back. EOS_Id has no unique index in this
+	// table, so the insert only happens when no row exists yet. Throws on a database error.
+	std::optional<CachedPermission> CreateAndReadPlayer(const FString& eos_id)
+	{
+		const std::string id = eos_id.ToString();
+
+		SQLite::Statement insert(db_, "INSERT INTO Players (EOS_Id, Groups) SELECT ?, 'Default,' "
+			"WHERE NOT EXISTS (SELECT 1 FROM Players WHERE EOS_Id = ?);");
+		insert.bind(1, id);
+		insert.bind(2, id);
+		insert.exec();
+
+		SQLite::Statement select(db_, "SELECT Groups, TimedGroups FROM Players WHERE EOS_Id = ?;");
+		select.bind(1, id);
+		if (!select.executeStep())
+			return std::nullopt;
+		return CachedPermission(FString(select.getColumn(0).getText()), FString(select.getColumn(1).getText()));
+	}
+
 	bool EnsurePlayer(const FString& eos_id) override
 	{
 		try
 		{
-			const std::string id = eos_id.ToString();
-
-			// EOS_Id has no unique index in this table, so insert only when no row exists yet.
-			SQLite::Statement insert(db_, "INSERT INTO Players (EOS_Id, Groups) SELECT ?, 'Default,' "
-				"WHERE NOT EXISTS (SELECT 1 FROM Players WHERE EOS_Id = ?);");
-			insert.bind(1, id);
-			insert.bind(2, id);
-			insert.exec();
-
-			SQLite::Statement select(db_, "SELECT Groups, TimedGroups FROM Players WHERE EOS_Id = ?;");
-			select.bind(1, id);
-			if (!select.executeStep())
+			auto row = CreateAndReadPlayer(eos_id);
+			if (!row)
 				return false;
-			CachedPermission row(FString(select.getColumn(0).getText()), FString(select.getColumn(1).getText()));
 
 			std::lock_guard<std::mutex> players(playersMutex);
-			permissionPlayers.try_emplace(eos_id, std::move(row));
+			permissionPlayers.try_emplace(eos_id, std::move(*row));
 			return true;
 		}
 		catch (const std::exception& exception)

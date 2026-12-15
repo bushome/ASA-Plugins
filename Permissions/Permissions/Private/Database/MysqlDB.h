@@ -112,25 +112,27 @@ public:
 		return true;
 	}
 
+	// Game thread, for a player who is not in the cache: creates their row if it is missing and loads it.
+	// The row may already exist from another map that this one hasn't synced yet. Loading it keeps the
+	// write that follows (AddPlayerToGroup, for example) from replacing their groups with only the new one.
 	bool AddPlayer(const FString& eos_id) override
 	{
 		const LocalWrite write(*this);
 		try
 		{
-			if (db_.query(fmt::format("INSERT INTO {} (EOS_Id, PermissionGroups) VALUES ('{}', '{}');", table_players_, Esc(eos_id.ToString()), "Default,")))
-			{
-				std::lock_guard<std::mutex> lg(playersMutex);
-				permissionPlayers[eos_id] = CachedPermission("Default,", "");
-				return true;
-			}
+			auto row = CreateAndReadPlayer(db_, eos_id);
+			if (!row)
+				return false;
+
+			std::lock_guard<std::mutex> lg(playersMutex);
+			permissionPlayers[eos_id] = std::move(*row);
+			return true;
 		}
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
 			return false;
 		}
-
-		return false;
 	}
 
 	bool IsGroupExists(const FString& group) override
@@ -900,18 +902,7 @@ public:
 
 		try
 		{
-			const std::string id = Esc(eos_id.ToString());
-
-			// INSERT IGNORE: the player may already exist from another map in the cluster.
-			sync_db_.query(fmt::format("INSERT IGNORE INTO {} (EOS_Id, PermissionGroups) VALUES ('{}', 'Default,');", table_players_, id));
-
-			std::optional<CachedPermission> row;
-			sync_db_.query(fmt::format("SELECT PermissionGroups, TimedPermissionGroups FROM {} WHERE EOS_Id = '{}';", table_players_, id))
-				.each([&row](std::string groups, std::string timedGroups)
-					{
-						row.emplace(FString(groups.c_str()), FString(timedGroups.c_str()));
-						return false;
-					});
+			auto row = CreateAndReadPlayer(sync_db_, eos_id);
 			if (!row)
 				return false;
 
@@ -1021,6 +1012,23 @@ private:
 	}
 
 	daotk::mysql::connection db_;
+	// Creates the player's row if it is missing (INSERT IGNORE: it may already exist from another map in
+	// the cluster), then reads it back. Throws on a database error.
+	std::optional<CachedPermission> CreateAndReadPlayer(daotk::mysql::connection& connection, const FString& eos_id)
+	{
+		const std::string id = Esc(eos_id.ToString());
+		connection.query(fmt::format("INSERT IGNORE INTO {} (EOS_Id, PermissionGroups) VALUES ('{}', 'Default,');", table_players_, id));
+
+		std::optional<CachedPermission> row;
+		connection.query(fmt::format("SELECT PermissionGroups, TimedPermissionGroups FROM {} WHERE EOS_Id = '{}';", table_players_, id))
+			.each([&row](std::string groups, std::string timedGroups)
+				{
+					row.emplace(FString(groups.c_str()), FString(timedGroups.c_str()));
+					return false;
+				});
+		return row;
+	}
+
 	// Opens the sync thread's connection if it isn't open yet. Call with syncMutex_ held.
 	bool OpenSyncConnection()
 	{
