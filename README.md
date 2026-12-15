@@ -67,6 +67,8 @@ Ready-made zips are on this repository's [Releases](https://github.com/bushome/A
 
 The code reviews and the changes in this fork were done with the help of AI models: Claude Opus 5.5 and GPT 6.2 Sol. Every change is tested privately on a separate test server first, then runs on the maintainer's live production cluster, where it gets further review under real player load before and after release. The results and the steps to check them yourself are in [docs/changes](docs/changes/README.md) and [TESTING.md](TESTING.md).
 
+The coding conventions and the review and testing process are documented in [bushome/standards](https://github.com/bushome/standards).
+
 ## Credits
 
 ArkShop and Permissions are published upstream by the `ArkServerApi` organization (originally Game Servers Hub). This fork builds on their work.
