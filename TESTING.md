@@ -109,7 +109,7 @@ On the test server against a fresh MariaDB test database, logged in as an admin:
 | Cross-server sync | Group added to the row in the database | Shows in `/groups` within one sync interval |
 | Database missing during syncs | Test database renamed, then renamed back | Each failed read logged; groups kept; syncs resume afterwards without a restart |
 | Connections refused, then allowed again | Test account locked, then unlocked | Syncs fail and keep the cache; after unlocking, syncs and `Permissions.Add` over RCON work without a restart |
-| Broken `config.json` | Comma removed, then boot | Parse error and startup error logged; Permissions inactive; server boots and accepts logins; dependent plugins load and log that Permissions is missing |
+| Broken `config.json` | Comma removed, then boot | Parse error and startup error logged; Permissions inactive; server boots and accepts logins; dependent plugins load and log that Permissions is missing; Permissions RCON commands aren't registered, so they get no reply |
 | Shutdown | Several restarts during the tests | Clean |
 
 ## Not covered

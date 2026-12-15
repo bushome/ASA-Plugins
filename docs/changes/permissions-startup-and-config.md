@@ -17,7 +17,7 @@
 
 Run on a test server.
 
-1. Break `Permissions/config.json` (remove a comma, for example) and start the server. **Fork:** the log gives the parse error and says Permissions requires a readable, valid `config.json`. Permissions stays inactive, the server boots and accepts logins, and plugins that depend on it load and log that it's missing. **1.21:** it started on defaults.
+1. Break `Permissions/config.json` (remove a comma, for example) and start the server. **Fork:** the log gives the parse error and says Permissions requires a readable, valid `config.json`. Permissions stays inactive, the server boots and accepts logins, and plugins that depend on it load and log that it's missing. Its commands aren't registered while it's inactive, so they get no reply; fix the file and restart. **1.21:** it started on defaults.
 2. Restore the file and start: Permissions loads.
 3. Add a syntax error and run `Permissions.Reload`: the reload is refused and the current settings stay.
 
