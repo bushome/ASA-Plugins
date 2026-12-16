@@ -690,7 +690,14 @@ bool Hook_AShooterGameMode_HandleNewPlayer(AShooterGameMode* _this, AShooterPlay
 							int points_amount = group_iter.value().value("Amount", 0);
 
 							if (stack_rewards)
-								high_points_amount += points_amount;
+							{
+								const long long total_points = static_cast<long long>(high_points_amount) + points_amount;
+								if (total_points < (std::numeric_limits<int>::min)() ||
+									total_points > (std::numeric_limits<int>::max)())
+									return;
+
+								high_points_amount = static_cast<int>(total_points);
+							}
 							else
 							{
 								if (points_amount > high_points_amount)
