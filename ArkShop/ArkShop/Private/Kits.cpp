@@ -709,11 +709,25 @@ namespace ArkShop::Kits
 				if (!ArkShop::Tools::MultiplyAmount(price, amount, final_price) || final_price <= 0)
 					return;
 
+				const auto player_kits = GetPlayerKitsConfig(eos_id);
+				if (!player_kits)
+				{
+					AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *KitDataErrorText());
+					return;
+				}
+
+				const long long new_amount = static_cast<long long>(StoredKitAmount(*player_kits, kit_name_str)) + amount;
+				if (new_amount > INT_MAX)
+				{
+					AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("CantBuyKit"));
+					return;
+				}
+
 				if (Points::GetPoints(eos_id) >= final_price && Points::SpendPoints(final_price, eos_id))
 				{
 					if (!ChangeKitAmount(kit_name, amount, eos_id, senderPlatform))
 					{
-						// Kit data couldn't be read or saved: give the points back
+						// The kit couldn't be added in full: give the points back
 						Points::RefundPoints(final_price, eos_id);
 						AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"),
 							*GetText("RefundError"));
