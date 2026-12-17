@@ -6,6 +6,7 @@
     "MysqlDB": "arkdb",
     "MysqlPort": 3306,
     "DbPathOverride": "",
+    "SqliteFastCommits": false,
     "ClusterSyncTime": 60,
     "HideAllPlayerSuccessMessages": false,
     "SendMessagesAsNotification": false,

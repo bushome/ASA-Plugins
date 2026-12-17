@@ -19,7 +19,7 @@ When an admin logs in, Permissions adds them to `Admins`. This now goes through 
 
 ## SQLite commits
 
-Group writes run on the game thread. With WAL journaling, `synchronous=NORMAL` avoids a flush to disk on every commit; the database stays consistent after a crash or power loss, and at most the last few commits can be lost. After 1.21, `NORMAL` is set only when WAL mode is actually active, because in the default journal mode it could corrupt the database on power loss.
+Permissions now sets `synchronous=FULL` by default to prioritize durability of acknowledged writes. The optional `SqliteFastCommits: true` setting uses `synchronous=NORMAL` only when WAL is active, which trades some durability on power loss for faster commits. Existing configurations that omit the setting use the safer default. The setting applies at startup.
 
 ## How to verify it yourself
 

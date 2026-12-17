@@ -35,10 +35,12 @@ Each change has its own page in [docs/changes](docs/changes/README.md) with the 
 - A failed sync keeps everyone's groups and is retried; syncs don't stall permission checks. [Details](docs/changes/permissions-sync.md)
 - SQL escaping, safe group names, permission callbacks and `/groups` fixed. [Details](docs/changes/permissions-safety.md)
 - No hang at boot from the worker thread; a bad config is reported instead of thrown. [Details](docs/changes/permissions-startup-and-config.md)
+- Admins no longer lose their other groups on their first login on a map. [Details](docs/changes/permissions-ownership-and-login.md)
 
 **Behaviour and performance**
 
 - Extending an active timed group adds only the requested time; admin auto-add notifies subscribed plugins; cheaper SQLite commits with WAL. [Details](docs/changes/permissions-timed-groups-and-admins.md)
+- First logins don't wait on the database, players from other maps get their groups at once, and `Permissions.Reload` applies `ClusterSyncTime`. [Details](docs/changes/permissions-ownership-and-login.md)
 
 ### Both plugins
 
@@ -66,6 +68,8 @@ Ready-made zips are on this repository's [Releases](https://github.com/bushome/A
 ## AI assistance
 
 The code reviews and the changes in this fork were done with the help of AI models: Claude Opus 5.5 and GPT 6.2 Sol. Every change is tested privately on a separate test server first, then runs on the maintainer's live production cluster, where it gets further review under real player load before and after release. The results and the steps to check them yourself are in [docs/changes](docs/changes/README.md) and [TESTING.md](TESTING.md).
+
+The coding conventions and the review and testing process are documented in [bushome/standards](https://github.com/bushome/standards).
 
 ## Credits
 

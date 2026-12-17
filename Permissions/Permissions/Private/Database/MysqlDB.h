@@ -8,6 +8,12 @@
 
 #include "IDatabase.h"
 
+#include <atomic>
+#include <ctime>
+#include <memory>
+#include <optional>
+#include <string>
+
 class MySql : public IDatabase
 {
 public:
@@ -28,54 +34,24 @@ public:
 			options.port = port;
 			options.ssl_enforce = true;
 			options.ssl_verify_server_cert = false;
+			// Without these a MariaDB server that stops answering mid-query would block the calling thread
+			// indefinitely; game-thread writes would freeze the server.
+			options.read_timeout = 10;
+			options.write_timeout = 10;
 			options_ = options;
 
-			bool result = db_.open(options);
-			if (!result)
+			// If the database can't be reached now, the sync thread keeps trying: it opens this connection and
+			// creates the tables once it can, and admins are told at login until then.
+			auto connection = std::make_shared<daotk::mysql::connection>();
+			if (connection->open(options_))
 			{
-				Log::GetLog()->critical("Failed to open connection!");
-				return;
+				db_.store(connection);
+				tables_ready_ = SetupTables(*connection);
+				if (!tables_ready_)
+					MarkUnavailable(std::string("couldn't create the Permissions tables: ") + connection->error_message());
 			}
-
-			result = db_.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
-										   "Id INT NOT NULL AUTO_INCREMENT,"
-										   "EOS_Id VARCHAR(50) NOT NULL,"
-										   "PermissionGroups VARCHAR(256) NOT NULL DEFAULT 'Default,',"
-				"TimedPermissionGroups VARCHAR(256) NOT NULL DEFAULT '',"
-										   "PRIMARY KEY(Id),"
-										   "UNIQUE INDEX EOS_Id_UNIQUE (EOS_Id ASC));", table_players_));
-			result = db_.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
-				"Id INT NOT NULL AUTO_INCREMENT,"
-				"TribeId BIGINT(11) NOT NULL,"
-				"PermissionGroups VARCHAR(256) NOT NULL DEFAULT '',"
-				"TimedPermissionGroups VARCHAR(256) NOT NULL DEFAULT '',"
-				"PRIMARY KEY(Id),"
-				"UNIQUE INDEX TribeId_UNIQUE (TribeId ASC));", table_tribes_));
-			result |= db_.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
-											"Id INT NOT NULL AUTO_INCREMENT,"
-											"GroupName VARCHAR(128) NOT NULL,"
-											"Permissions VARCHAR(768) NOT NULL DEFAULT '',"
-											"PRIMARY KEY(Id),"
-											"UNIQUE INDEX GroupName_UNIQUE (GroupName ASC));", table_groups_));
-
-			// Add default groups
-			result |= db_.query(fmt::format("INSERT INTO {} (GroupName, Permissions)"
-											"SELECT 'Admins', '*,'"
-											"WHERE NOT EXISTS(SELECT 1 FROM {} WHERE GroupName = 'Admins');",
-											table_groups_,
-											table_groups_));
-			result |= db_.query(fmt::format("INSERT INTO {} (GroupName)"
-											"SELECT 'Default'"
-											"WHERE NOT EXISTS(SELECT 1 FROM {} WHERE GroupName = 'Default');",
-											table_groups_,
-											table_groups_));
-
-			upgradeDatabase(db_name);
-
-			if (!result)
-			{
-				Log::GetLog()->critical("({} {}) Failed to create table!", __FILE__, __FUNCTION__);
-			}
+			else
+				MarkUnavailable(connection->open_error());
 		}
 		catch (const std::exception& exception)
 		{
@@ -87,7 +63,7 @@ public:
 	{
 		try
 		{
-			auto result = db_.query(fmt::format(
+			auto result = Db()->query(fmt::format(
 				"SHOW COLUMNS FROM {} LIKE '{}';",
 				tableName, fieldName)).count();
 			return result > 0;
@@ -108,25 +84,27 @@ public:
 		return true;
 	}
 
+	// Game thread, for a player who is not in the cache: creates their row if it is missing and loads it.
+	// The row may already exist from another map that this one hasn't synced yet. Loading it keeps the
+	// write that follows (AddPlayerToGroup, for example) from replacing their groups with only the new one.
 	bool AddPlayer(const FString& eos_id) override
 	{
 		const LocalWrite write(*this);
 		try
 		{
-			if (db_.query(fmt::format("INSERT INTO {} (EOS_Id, PermissionGroups) VALUES ('{}', '{}');", table_players_, Esc(eos_id.ToString()), "Default,")))
-			{
-				std::lock_guard<std::mutex> lg(playersMutex);
-				permissionPlayers[eos_id] = CachedPermission("Default,", "");
-				return true;
-			}
+			auto row = CreateAndReadPlayer(*Db(), eos_id);
+			if (!row)
+				return false;
+
+			std::lock_guard<std::mutex> lg(playersMutex);
+			permissionPlayers[eos_id] = std::move(*row);
+			return true;
 		}
 		catch (const std::exception& exception)
 		{
 			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
 			return false;
 		}
-
-		return false;
 	}
 
 	bool IsGroupExists(const FString& group) override
@@ -187,9 +165,10 @@ public:
 		TArray<FString> all_groups;
 		std::unordered_map<std::string, std::string> localGroups;
 
-		groupsMutex.lock();
-		localGroups = permissionGroups;
-		groupsMutex.unlock();
+		{
+			std::lock_guard lock(groupsMutex);
+			localGroups = permissionGroups;
+		}
 
 		for (auto& group : localGroups)
 			   {
@@ -204,9 +183,10 @@ public:
 		TArray<FString> members;
 		std::unordered_map<FString, CachedPermission, FStringHash, FStringEqual> localPlayers;
 
-		playersMutex.lock();
-		localPlayers = permissionPlayers;
-		playersMutex.unlock();
+		{
+			std::lock_guard lock(playersMutex);
+			localPlayers = permissionPlayers;
+		}
 
 		for (auto& players : localPlayers)
 		{
@@ -240,7 +220,7 @@ public:
 			for (const FString& group_name : groups)
 				query_groups += group_name + ",";
 
-			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE EOS_Id = '{}';", table_players_, Esc(query_groups.ToString()), Esc(eos_id.ToString())));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE EOS_Id = '{}';", table_players_, Esc(query_groups.ToString()), Esc(eos_id.ToString())));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -281,7 +261,7 @@ public:
 
 		try
 		{
-			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE EOS_Id = '{}';", table_players_, Esc(new_groups.ToString()), Esc(eos_id.ToString())));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE EOS_Id = '{}';", table_players_, Esc(new_groups.ToString()), Esc(eos_id.ToString())));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -312,7 +292,7 @@ public:
 
 		try
 		{
-			const bool updated = db_.query(fmt::format("INSERT INTO {} (GroupName) VALUES ('{}');", table_groups_, Esc(group.ToString())));
+			const bool updated = Db()->query(fmt::format("INSERT INTO {} (GroupName) VALUES ('{}');", table_groups_, Esc(group.ToString())));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -351,7 +331,7 @@ public:
 
 		try
 		{
-			const bool updated = db_.query(fmt::format("DELETE FROM {} WHERE GroupName = '{}';", table_groups_, Esc(group.ToString())));
+			const bool updated = Db()->query(fmt::format("DELETE FROM {} WHERE GroupName = '{}';", table_groups_, Esc(group.ToString())));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -382,7 +362,7 @@ public:
 
 		try
 		{
-			const bool updated = db_.query(fmt::format("UPDATE {} SET Permissions = concat(Permissions, '{},') WHERE GroupName = '{}';", table_groups_, Esc(permission.ToString()), Esc(group.ToString())));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET Permissions = concat(Permissions, '{},') WHERE GroupName = '{}';", table_groups_, Esc(permission.ToString()), Esc(group.ToString())));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -424,7 +404,7 @@ public:
 
 		try
 		{
-			const bool updated = db_.query(fmt::format("UPDATE {} SET Permissions = '{}' WHERE GroupName = '{}';", table_groups_, Esc(new_permissions.ToString()), Esc(group.ToString())));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET Permissions = '{}' WHERE GroupName = '{}';", table_groups_, Esc(new_permissions.ToString()), Esc(group.ToString())));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -456,9 +436,10 @@ public:
 		TArray<TimedGroup> groups;
 		if (IsPlayerExists(eos_id))
 		{
-			playersMutex.lock();
-			groups = permissionPlayers[eos_id].TimedGroups;
-			playersMutex.unlock();
+			{
+				std::lock_guard lock(playersMutex);
+				groups = permissionPlayers[eos_id].TimedGroups;
+			}
 		}
 
 		// Pelayori 29-07-2025: Existing timed permissions timer extension
@@ -510,7 +491,7 @@ public:
 		}
 		try
 		{
-			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE EOS_Id = '{}';", table_players_, Esc(new_groups.ToString()), Esc(eos_id.ToString())));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE EOS_Id = '{}';", table_players_, Esc(new_groups.ToString()), Esc(eos_id.ToString())));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -536,9 +517,11 @@ public:
 		if (!IsPlayerExists(eos_id) || !IsGroupExists(group))
 			return "Player or group does not exist";
 
-		playersMutex.lock();
-		TArray<TimedGroup> groups = permissionPlayers[eos_id].TimedGroups;
-		playersMutex.unlock();
+		TArray<TimedGroup> groups;
+		{
+			std::lock_guard lock(playersMutex);
+			groups = permissionPlayers[eos_id].TimedGroups;
+		}
 
 		FString new_groups;
 
@@ -556,7 +539,7 @@ public:
 
 		try
 		{
-			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE EOS_Id = '{}';", table_players_, Esc(new_groups.ToString()), Esc(eos_id.ToString())));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE EOS_Id = '{}';", table_players_, Esc(new_groups.ToString()), Esc(eos_id.ToString())));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -594,7 +577,7 @@ public:
 		const LocalWrite write(*this);
 		try
 		{
-			if (db_.query(fmt::format("INSERT INTO {} (TribeId) VALUES ({});", table_tribes_, tribeId)))
+			if (Db()->query(fmt::format("INSERT INTO {} (TribeId) VALUES ({});", table_tribes_, tribeId)))
 			{
 				std::lock_guard<std::mutex> lg(tribesMutex);
 				permissionTribes[tribeId] = CachedPermission("", "");
@@ -660,7 +643,7 @@ public:
 			for (const FString& group_name : groups)
 				query_groups += group_name + ",";
 
-			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(query_groups.ToString()), tribeId));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(query_groups.ToString()), tribeId));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -701,7 +684,7 @@ public:
 
 		try
 		{
-			const bool updated = db_.query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET PermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -733,9 +716,10 @@ public:
 		TArray<TimedGroup> groups;
 		if (IsTribeExists(tribeId))
 		{
-			tribesMutex.lock();
-			groups = permissionTribes[tribeId].TimedGroups;
-			tribesMutex.unlock();
+			{
+				std::lock_guard lock(tribesMutex);
+				groups = permissionTribes[tribeId].TimedGroups;
+			}
 		}
 
 		// Pelayori 29-07-2025: Existing timed permissions timer extension
@@ -787,7 +771,7 @@ public:
 		}
 		try
 		{
-			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -813,9 +797,11 @@ public:
 		if (!IsTribeExists(tribeId) || !IsGroupExists(group))
 			return "Tribe or group does not exist";
 
-		tribesMutex.lock();
-		TArray<TimedGroup> groups = permissionTribes[tribeId].TimedGroups;
-		tribesMutex.unlock();
+		TArray<TimedGroup> groups;
+		{
+			std::lock_guard lock(tribesMutex);
+			groups = permissionTribes[tribeId].TimedGroups;
+		}
 
 		FString new_groups;
 
@@ -833,7 +819,7 @@ public:
 
 		try
 		{
-			const bool updated = db_.query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
+			const bool updated = Db()->query(fmt::format("UPDATE {} SET TimedPermissionGroups = '{}' WHERE TribeId = {};", table_tribes_, Esc(new_groups.ToString()), tribeId));
 			if (!updated)
 			{
 				return "Unexpected DB error";
@@ -853,23 +839,104 @@ public:
 		return {};
 	}
 
+	// Called by the sync thread as it exits, so the connection it opened is closed on the same thread,
+	// before that thread unregisters from libmariadb.
+	void CloseSyncConnection() override
+	{
+		std::lock_guard<std::mutex> lg(syncMutex_);
+		sync_db_.close();
+		sync_db_open_ = false;
+	}
+
 	bool Init() override
 	{
-		// Sync reads use their own connection. Init runs on the thread pool while the game thread writes through
+		// Sync reads use their own connection. Init runs on the sync thread while the game thread writes through
 		// db_, and a MySQL connection can't be shared between threads: daotk only locks around sending the query,
 		// not around reading the result.
 		std::lock_guard<std::mutex> lg(syncMutex_);
-		if (!sync_db_open_)
+
+		// Each failure keeps the current cache; the next sync tries again.
+		if (!OpenSyncConnection())
 		{
-			sync_db_open_ = sync_db_.open(options_);
-			if (!sync_db_open_)
+			MarkUnavailable(sync_db_.open_error());
+			return true;
+		}
+		if (!sync_db_.is_open()) // the server went away; with autoreconnect the ping also tries to reconnect
+		{
+			MarkUnavailable(std::to_string(sync_db_.error_code()) + ": " + sync_db_.error_message());
+			return true;
+		}
+		if (!tables_ready_)
+		{
+			tables_ready_ = SetupTables(sync_db_);
+			if (!tables_ready_)
 			{
-				Log::GetLog()->error("({} {}) Couldn't open the sync connection, keeping the current cache", __FILE__, __FUNCTION__);
+				MarkUnavailable(std::string("couldn't create the Permissions tables: ") + sync_db_.error_message());
 				return true;
 			}
 		}
 
-		return ReadAndApplySync();
+		// The game thread's connection is opened here, not on the game thread, so a slow or unreachable server
+		// never stalls the game. It is only replaced while it has no handle, so no result from it is in use.
+		if (!Db()->has_handle())
+		{
+			auto connection = std::make_shared<daotk::mysql::connection>();
+			if (!connection->open(options_))
+			{
+				MarkUnavailable(connection->open_error());
+				ReadAndApplySync(); // reads still work, so keep the cache current
+				return true;
+			}
+			db_.store(connection);
+		}
+
+		// A successful ping does not mean the Permissions tables can be read. Keep the outage
+		// active until every table has been read and the snapshot applied.
+		bool complete = false;
+		const bool synced = ReadAndApplySync(&complete);
+		if (complete)
+			MarkAvailable();
+		return synced;
+	}
+
+	std::optional<std::string> UnavailableReason() const override
+	{
+		std::lock_guard<std::mutex> lock(statusMutex_);
+		if (unavailable_reason_.empty())
+			return std::nullopt;
+
+		std::tm since{};
+		gmtime_s(&since, &unavailable_since_);
+		char time_text[16]{};
+		std::strftime(time_text, sizeof(time_text), "%H:%M", &since);
+		return fmt::format("Permissions can't reach its database (since {} UTC): {}. Groups are from the last successful sync, or empty.",
+			time_text, unavailable_reason_);
+	}
+
+	bool EnsurePlayer(const FString& eos_id) override
+	{
+		std::lock_guard<std::mutex> lg(syncMutex_);
+		if (!OpenSyncConnection())
+		{
+			MarkUnavailable(sync_db_.open_error());
+			return false;
+		}
+
+		try
+		{
+			auto row = CreateAndReadPlayer(sync_db_, eos_id);
+			if (!row)
+				return false;
+
+			std::lock_guard<std::mutex> players(playersMutex);
+			permissionPlayers.try_emplace(eos_id, std::move(*row));
+			return true;
+		}
+		catch (const std::exception& exception)
+		{
+			MarkUnavailable(fmt::format("{}: {}", __FUNCTION__, exception.what()));
+			return false;
+		}
 	}
 
 	std::optional<std::unordered_map<std::string, std::string>> InitGroups() override
@@ -887,7 +954,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			MarkUnavailable(fmt::format("{}: {}", __FUNCTION__, exception.what()));
 			return std::nullopt;
 		}
 
@@ -909,7 +976,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			MarkUnavailable(fmt::format("{}: {}", __FUNCTION__, exception.what()));
 			return std::nullopt;
 		}
 
@@ -931,17 +998,13 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			MarkUnavailable(fmt::format("{}: {}", __FUNCTION__, exception.what()));
 			return std::nullopt;
 		}
 
 		return pTribes;
 	}
 
-	void upgradeDatabase(std::string db_name)
-	{
-
-	}
 
 private:
 	// Escapes a value for use inside '...' in a query (same set of characters as mysql_real_escape_string).
@@ -966,11 +1029,118 @@ private:
 		return out;
 	}
 
-	daotk::mysql::connection db_;
+	// Creates the tables and the default groups if they are missing. Returns false if any step failed, so
+	// the sync thread tries again.
+	bool SetupTables(daotk::mysql::connection& connection)
+	{
+		try
+		{
+			bool result = static_cast<bool>(connection.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
+										   "Id INT NOT NULL AUTO_INCREMENT,"
+										   "EOS_Id VARCHAR(50) NOT NULL,"
+										   "PermissionGroups VARCHAR(256) NOT NULL DEFAULT 'Default,',"
+				"TimedPermissionGroups VARCHAR(256) NOT NULL DEFAULT '',"
+										   "PRIMARY KEY(Id),"
+										   "UNIQUE INDEX EOS_Id_UNIQUE (EOS_Id ASC));", table_players_)));
+			result &= static_cast<bool>(connection.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
+				"Id INT NOT NULL AUTO_INCREMENT,"
+				"TribeId BIGINT(11) NOT NULL,"
+				"PermissionGroups VARCHAR(256) NOT NULL DEFAULT '',"
+				"TimedPermissionGroups VARCHAR(256) NOT NULL DEFAULT '',"
+				"PRIMARY KEY(Id),"
+				"UNIQUE INDEX TribeId_UNIQUE (TribeId ASC));", table_tribes_)));
+			result &= static_cast<bool>(connection.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
+											"Id INT NOT NULL AUTO_INCREMENT,"
+											"GroupName VARCHAR(128) NOT NULL,"
+											"Permissions VARCHAR(768) NOT NULL DEFAULT '',"
+											"PRIMARY KEY(Id),"
+											"UNIQUE INDEX GroupName_UNIQUE (GroupName ASC));", table_groups_)));
+
+			// Add default groups
+			result &= static_cast<bool>(connection.query(fmt::format("INSERT INTO {} (GroupName, Permissions)"
+											"SELECT 'Admins', '*,'"
+											"WHERE NOT EXISTS(SELECT 1 FROM {} WHERE GroupName = 'Admins');",
+											table_groups_,
+											table_groups_)));
+			result &= static_cast<bool>(connection.query(fmt::format("INSERT INTO {} (GroupName)"
+											"SELECT 'Default'"
+											"WHERE NOT EXISTS(SELECT 1 FROM {} WHERE GroupName = 'Default');",
+											table_groups_,
+											table_groups_)));
+
+			if (!result)
+				Log::GetLog()->critical("({} {}) Failed to create table! {}", __FILE__, __FUNCTION__, connection.error_message());
+			return result;
+		}
+		catch (const std::exception& exception)
+		{
+			Log::GetLog()->critical("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			return false;
+		}
+	}
+
+	// Creates the player's row if it is missing (INSERT IGNORE: it may already exist from another map in
+	// the cluster), then reads it back. Throws on a database error.
+	std::optional<CachedPermission> CreateAndReadPlayer(daotk::mysql::connection& connection, const FString& eos_id)
+	{
+		const std::string id = Esc(eos_id.ToString());
+		connection.query(fmt::format("INSERT IGNORE INTO {} (EOS_Id, PermissionGroups) VALUES ('{}', 'Default,');", table_players_, id));
+
+		std::optional<CachedPermission> row;
+		connection.query(fmt::format("SELECT PermissionGroups, TimedPermissionGroups FROM {} WHERE EOS_Id = '{}';", table_players_, id))
+			.each([&row](std::string groups, std::string timedGroups)
+				{
+					row.emplace(FString(groups.c_str()), FString(timedGroups.c_str()));
+					return false;
+				});
+		return row;
+	}
+
+	// Opens the sync thread's connection if it isn't open yet. Call with syncMutex_ held.
+	bool OpenSyncConnection()
+	{
+		if (!sync_db_open_)
+			sync_db_open_ = sync_db_.open(options_);
+		return sync_db_open_;
+	}
+
+	// The game thread's connection. Always set, but without a handle until it has been opened.
+	std::shared_ptr<daotk::mysql::connection> Db() const
+	{
+		return db_.load();
+	}
+
+	// Logs the first failure of an outage and keeps the latest reason for the notices.
+	void MarkUnavailable(const std::string& reason)
+	{
+		std::lock_guard<std::mutex> lock(statusMutex_);
+		if (unavailable_reason_.empty())
+		{
+			unavailable_since_ = std::time(nullptr);
+			Log::GetLog()->error("Permissions can't reach its database: {}", reason);
+		}
+		unavailable_reason_ = reason.empty() ? "unknown error" : reason;
+	}
+
+	void MarkAvailable()
+	{
+		std::lock_guard<std::mutex> lock(statusMutex_);
+		if (unavailable_reason_.empty())
+			return;
+		unavailable_reason_.clear();
+		Log::GetLog()->info("Permissions reached its database again");
+	}
+
+	std::atomic<std::shared_ptr<daotk::mysql::connection>> db_{ std::make_shared<daotk::mysql::connection>() };
 	daotk::mysql::connection sync_db_;
 	daotk::mysql::connect_options options_;
 	std::mutex syncMutex_;
 	bool sync_db_open_ = false;
+	bool tables_ready_ = false; // after the constructor, only the sync thread touches this
+
+	mutable std::mutex statusMutex_;
+	std::string unavailable_reason_; // empty while the database is reachable
+	std::time_t unavailable_since_ = 0;
 	std::string table_players_;
 	std::string table_tribes_;
 	std::string table_groups_;

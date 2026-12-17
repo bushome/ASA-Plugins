@@ -3,6 +3,8 @@ Database support: the bundled MariaDB Connector/C 3.4.11 works with MariaDB 10.x
 The MySQL/MariaDB connection always uses TLS (the server certificate is not checked), so TLS must be enabled on the database server. MySQL 8 and MariaDB 11.4 and later have it on by default; on older MariaDB, set ssl_cert and ssl_key in the server config.
 If you want to use SQLite, set UseMysql to false and optionally set a custom path to the database using DbPathOverride.
 
+SqliteFastCommits (SQLite only, default false): every group change is written to disk before it reports success, so a power loss or Windows crash can't undo it. Set it to true for faster group writes on a slow disk; a power loss or Windows crash can then undo the last few group changes. The database can't be corrupted either way.
+
 Important!! Do not use a DbPathOverride with SQLite if you run more than 1 server, it will not work and cause data access errors or data corruption.
 
 ClusterSyncTime controls how many seconds before it refreshes the player permissions from the database. Minimum is 20 seconds!
