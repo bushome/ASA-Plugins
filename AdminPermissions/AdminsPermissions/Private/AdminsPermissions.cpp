@@ -1,10 +1,14 @@
 #include "Permissions.h"
 #include "Requests.h"
+#include <API/ARK/Globals.h>
 
 #include <ctime>
 #include <fstream>
+#include <memory>
+#include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 #include <shellapi.h>
 
@@ -13,17 +17,33 @@
 #pragma comment(lib, "AsaApi.lib")
 #pragma comment(lib, "Permissions.lib")
 
-nlohmann::json config;
-bool registered = false;
+namespace
+{
+	struct WebhookSettings
+	{
+		bool enabled;
+		std::string url;
+		std::string sender_name;
+		std::string message;
+	};
+
+	struct Settings
+	{
+		bool print_to_chat;
+		FString sender;
+		FString no_permissions;
+		std::string log_format;
+		WebhookSettings webhook;
+	};
+
+	constexpr auto default_webhook_message =
+		"[{timestamp}] {charactername} ({eos_id}) used /cheat {command} on {map} at {location}";
+	std::unique_ptr<const Settings> settings;
+}
 
 std::string GetConfigPath()
 {
 	return API::Tools::GetCurrentDir() + "/ArkApi/Plugins/AdminsPermissions/config.json";
-}
-
-FString GetText(const std::string& str)
-{
-	return FString(API::Tools::Utf8Decode(config["Messages"].value(str, "No message")).c_str());
 }
 
 std::string GetTimestampString()
@@ -39,9 +59,7 @@ std::string GetTimestampString()
 
 std::string GetMapNameString()
 {
-	LPWSTR* argv;
-	int argc;
-	int i;
+	int argc = 0;
 	FString param(L"-serverkey=");
 	FString map_name = L"Unknown";
 
@@ -49,12 +67,13 @@ std::string GetMapNameString()
 	if (game_mode)
 		game_mode->GetMapName(&map_name);
 
-	argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-	if (NULL != argv)
+	const std::unique_ptr<LPWSTR, decltype(&LocalFree)> argv(
+		CommandLineToArgvW(GetCommandLineW(), &argc), &LocalFree);
+	if (argv)
 	{
-		for (i = 0; i < argc; i++)
+		for (int i = 0; i < argc; i++)
 		{
-			FString arg(argv[i]);
+			FString arg(argv.get()[i]);
 			if (arg.Contains(param))
 			{
 				if (arg.RemoveFromStart(param))
@@ -65,7 +84,6 @@ std::string GetMapNameString()
 			}
 		}
 
-		LocalFree(argv);
 	}
 
 	return API::Tools::Utf8Encode(*map_name);
@@ -80,22 +98,10 @@ std::string GetLocationString(AShooterPlayerController* player_controller)
 	return fmt::format("cheat spi {:.2f} {:.2f} {:.2f}", loc.X, loc.Y, loc.Z);
 }
 
-void SendWebhook(AShooterPlayerController* player_controller, const FString& command)
+void SendWebhook(const WebhookSettings& discord, AShooterPlayerController* player_controller, const FString& command)
 {
-	const auto discord = config.value("DiscordWebhook", nlohmann::json::object());
-	if (!discord.value("Enabled", false))
+	if (!discord.enabled)
 		return;
-
-	const std::string webhook_url = discord.value("URL", "");
-	if (webhook_url.empty())
-	{
-		Log::GetLog()->warn("DiscordWebhook.Enabled is true but DiscordWebhook.URL is empty");
-		return;
-	}
-
-	const std::string webhook_template = discord.value(
-		"Message",
-		"[{timestamp}] {charactername} ({eos_id}) used /cheat {command} on {map} at {location}");
 
 	const FString character_name_f = AsaApi::IApiUtils::GetCharacterName(player_controller);
 	const std::string character_name = API::Tools::Utf8Encode(*character_name_f);
@@ -105,36 +111,38 @@ void SendWebhook(AShooterPlayerController* player_controller, const FString& com
 	const std::string location = GetLocationString(player_controller);
 	const std::string command_text = API::Tools::Utf8Encode(*command);
 
-	std::string message_content;
-	try
-	{
-		message_content = fmt::format(
-			webhook_template,
-			fmt::arg("eos_id", eos_id),
-			fmt::arg("timestamp", timestamp),
-			fmt::arg("charactername", character_name),
-			fmt::arg("map", map_name),
-			fmt::arg("location", location),
-			fmt::arg("command", command_text));
-	}
-	catch (const std::exception& error)
-	{
-		Log::GetLog()->warn("Invalid DiscordWebhook.Message format: {}", error.what());
-		return;
-	}
+	const auto message_content = fmt::format(
+		discord.message,
+		fmt::arg("eos_id", eos_id),
+		fmt::arg("timestamp", timestamp),
+		fmt::arg("charactername", character_name),
+		fmt::arg("map", map_name),
+		fmt::arg("location", location),
+		fmt::arg("command", command_text));
 
 	nlohmann::json payload;
 	payload["content"] = message_content;
+	// Player names and delegated command arguments are untrusted text, not mentions.
+	payload["allowed_mentions"] = {{"parse", nlohmann::json::array()}};
 
-	const std::string sender_name = discord.value("SenderName", "");
-	if (!sender_name.empty())
-		payload["username"] = sender_name;
+	if (!discord.sender_name.empty())
+		payload["username"] = discord.sender_name;
 
-	API::Requests::Get().CreatePostRequest(
-		webhook_url,
-		[](bool, std::string, std::unordered_map<std::string, std::string>) {},
+	const bool queued = API::Requests::Get().CreatePostRequest(
+		discord.url,
+		[](bool success, std::string, std::unordered_map<std::string, std::string>) noexcept
+		{
+			// Do not log the URL/token or response body.
+			if (!success)
+			{
+				try { Log::GetLog()->warn("Discord command audit webhook delivery failed"); }
+				catch (...) {} // Never unwind through the API's HTTP completion callback.
+			}
+		},
 		payload.dump(),
 		"application/json");
+	if (!queued)
+		Log::GetLog()->warn("Could not queue the Discord command audit webhook");
 }
 
 namespace
@@ -145,17 +153,41 @@ namespace
 		explicit ScopedPrivileges(AShooterPlayerController* player)
 			: player_(GetWeakReference(player)), was_admin_(player->bIsAdmin()()), was_cheat_(player->bCheatPlayer()())
 		{
+		}
+
+		// The guard must be fully constructed before changing either flag, so
+		// a failure during elevation also unwinds through restoration.
+		AShooterPlayerController* Elevate()
+		{
+			auto* player = player_.Get();
+			if (!player)
+				return nullptr;
 			player->bIsAdmin() = true;
 			player->bCheatPlayer() = true;
+			return player;
 		}
-		~ScopedPrivileges()
+		~ScopedPrivileges() noexcept
 		{
-			if (auto* player = player_.Get())
+			bool failed = false;
+			try
 			{
-				player->bIsAdmin() = was_admin_;
-				player->bCheatPlayer() = was_cheat_;
+				if (auto* player = player_.Get())
+				{
+					try { player->bCheatPlayer() = was_cheat_; }
+					catch (...) { failed = true; }
+					try { player->bIsAdmin() = was_admin_; }
+					catch (...) { failed = true; }
+				}
+			}
+			catch (...) { failed = true; }
+			if (failed)
+			{
+				try { Log::GetLog()->critical("Failed to restore delegated administrator flags"); }
+				catch (...) {}
 			}
 		}
+		ScopedPrivileges(const ScopedPrivileges&) = delete;
+		ScopedPrivileges& operator=(const ScopedPrivileges&) = delete;
 	private:
 		TWeakObjectPtr<AShooterPlayerController> player_;
 		bool was_admin_;
@@ -194,7 +226,7 @@ namespace
 
 	void OnChatMessage(AShooterPlayerController* player, FString* message, int, int)
 	{
-		if (!player || !message)
+		if (!player || !message || !Globals::IsInGameThread() || !settings)
 			return;
 
 		FString name;
@@ -203,9 +235,12 @@ namespace
 			return;
 
 		const FString eos_id = player->GetEOSId();
-		if (eos_id.IsEmpty() || !Permissions::IsPlayerHasPermission(eos_id, "Cheat." + name))
+		// ASA checks manifest dependencies after loading plugins, not in dependency order.
+		// Fail closed at dispatch time without rejecting a valid boot-time load order.
+		if (eos_id.IsEmpty() || !AsaApi::Tools::IsPluginLoaded("Permissions") ||
+		    !Permissions::IsPlayerHasPermission(eos_id, "Cheat." + name))
 		{
-			AsaApi::GetApiUtils().SendChatMessage(player, *GetText("Sender"), L"{}", *GetText("NoPermissions"));
+			AsaApi::GetApiUtils().SendChatMessage(player, settings->sender, L"{}", *settings->no_permissions);
 			return;
 		}
 
@@ -213,74 +248,82 @@ namespace
 		if (!mode)
 			return;
 		auto player_ref = GetWeakReference(player);
-		FString audit = FString::Format(*GetText("LogMsg"), *AsaApi::IApiUtils::GetCharacterName(player), *command);
+		const bool print_to_chat = settings->print_to_chat;
+		const auto player_name = API::Tools::Utf8Encode(*AsaApi::IApiUtils::GetCharacterName(player));
+		const auto command_text = API::Tools::Utf8Encode(*command);
+		FString audit(API::Tools::Utf8Decode(fmt::format(settings->log_format, player_name, command_text)).c_str());
 		mode->PrintToGameplayLog(audit);
 		try
 		{
 			if (auto* current = player_ref.Get())
-				SendWebhook(current, command);
+				SendWebhook(settings->webhook, current, command);
 		}
-		catch (const std::exception& error)
+		catch (...)
 		{
-			Log::GetLog()->warn("Could not queue the command audit webhook: {}", error.what());
+			// The gameplay audit has already been recorded. Neither logging nor
+			// a failed webhook may prevent an otherwise-authorized command.
+			try { Log::GetLog()->warn("Could not queue the command audit webhook"); }
+			catch (...) {}
 		}
 		if (auto* current = player_ref.Get())
 		{
-			const ScopedPrivileges privileges(current);
-			FString result;
-			static_cast<APlayerController*>(current)->ConsoleCommand(&result, &command, true);
+			ScopedPrivileges privileges(current);
+			if (auto* elevated = privileges.Elevate())
+			{
+				FString result;
+				static_cast<APlayerController*>(elevated)->ConsoleCommand(&result, &command, true);
+			}
 		}
-		if (config["PrintToChat"].get<bool>())
+		if (print_to_chat)
 			AsaApi::GetApiUtils().SendServerMessageToAll(FColorList::Yellow, L"{}", *audit);
 	}
 
-	nlohmann::json ReadConfig()
+	Settings ReadConfig()
 	{
 		std::ifstream file(GetConfigPath());
 		if (!file)
 			throw std::runtime_error("Can't open AdminsPermissions config.json");
-		auto result = nlohmann::json::parse(file);
-		(void)result.at("PrintToChat").get<bool>();
+		const auto result = nlohmann::json::parse(file);
 		const auto& messages = result.at("Messages");
-		(void)messages.at("Sender").get<std::string>();
-		(void)messages.at("NoPermissions").get<std::string>();
-		const auto log_format = messages.at("LogMsg").get<std::string>();
-		const auto example = fmt::format(log_format, "[player-name]", "[command-text]");
+		const auto discord = result.value("DiscordWebhook", nlohmann::json::object());
+		Settings next{
+			result.at("PrintToChat").get<bool>(),
+			FString(API::Tools::Utf8Decode(messages.at("Sender").get<std::string>()).c_str()),
+			FString(API::Tools::Utf8Decode(messages.at("NoPermissions").get<std::string>()).c_str()),
+			messages.at("LogMsg").get<std::string>(),
+			{discord.value("Enabled", false), discord.value("URL", std::string{}),
+			 discord.value("SenderName", std::string{}), discord.value("Message", std::string(default_webhook_message))}
+		};
+		const auto example = fmt::format(next.log_format, "[player-name]", "[command-text]");
 		if (example.find("[player-name]") == std::string::npos || example.find("[command-text]") == std::string::npos)
 			throw std::runtime_error("Messages.LogMsg must include the player name and command text");
 
-		const auto discord = result.value("DiscordWebhook", nlohmann::json::object());
-		(void)discord.value("SenderName", std::string{});
-		const auto url = discord.value("URL", std::string{});
-		const auto format = discord.value("Message", std::string{});
-		if (discord.value("Enabled", false))
+		if (next.webhook.enabled)
 		{
-			if (url.empty())
+			if (next.webhook.url.empty())
 				throw std::runtime_error("DiscordWebhook.URL is required when the webhook is enabled");
-			(void)fmt::format(format, fmt::arg("eos_id", ""), fmt::arg("timestamp", ""),
+			(void)fmt::format(next.webhook.message, fmt::arg("eos_id", ""), fmt::arg("timestamp", ""),
 			                  fmt::arg("charactername", ""), fmt::arg("map", ""),
 			                  fmt::arg("location", ""), fmt::arg("command", ""));
 		}
-		return result;
+		return next;
 	}
 }
 
 extern "C" __declspec(dllexport) void Plugin_Init()
 {
-	if (registered)
+	if (settings)
 		return;
 	Log::Get().Init("AdminsPermissions");
-	auto next = ReadConfig();
+	auto next = std::make_unique<const Settings>(ReadConfig());
 	AsaApi::GetCommands().AddChatCommand("/cheat", &OnChatMessage);
-	config.swap(next);
-	registered = true;
+	settings = std::move(next);
 }
 
 extern "C" __declspec(dllexport) void Plugin_Unload()
 {
-	if (!registered)
+	if (!settings)
 		return;
 	AsaApi::GetCommands().RemoveChatCommand("/cheat");
-	registered = false;
-	config.clear();
+	settings.reset();
 }

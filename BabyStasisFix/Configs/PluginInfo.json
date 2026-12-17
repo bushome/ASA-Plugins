@@ -1,6 +1,6 @@
 {
   "FullName": "Ark:SA Baby Stasis Fix",
-  "Description": "Unstasis the babies, to prevent the progress loose on server restart.",
-  "Version": 1.10,
-  "MinApiVersion": 1.19
+  "Description": "Unstasises babies to prevent loss of maturation progress on server restart.",
+  "Version": 1.11,
+  "MinApiVersion": 2.11
 }

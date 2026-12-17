@@ -1,0 +1,10 @@
+{
+  "FullName": "Ark:SA ArkShop",
+  "Description": "Shop, Currency & Kits",
+  "Version": 1.83,
+  "MinApiVersion": 2.11,
+  "PreventUnloading": false,
+  "Dependencies": [
+    "Permissions"
+  ]
+}
