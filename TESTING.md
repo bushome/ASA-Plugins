@@ -4,7 +4,7 @@ How the ArkShop and Permissions changes in this fork were tested. Updated 17 Dec
 
 Every build runs on a separate ASA test server before it goes live, with the live cluster's mods and full plugin set: ArkShopUI, a Tip4serv web store, and third-party plugins built against older API headers. Where a change fixes a crash or wrong result, it was reproduced on the official release build first. The full environment (game build, API build, every plugin and its version) is in the AsaApi fork's [TESTING.md](https://github.com/bushome/AsaApi/blob/master/TESTING.md).
 
-Both plugins, ArkShop 1.82 and Permissions 1.21, run on the live cluster.
+ArkShop 1.82 and Permissions 1.21 were the preceding live-cluster versions. [ArkShop 1.83](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v1.83) and [Permissions 1.22.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v1.22.0) were published on 17 December 2026 after the ASA test-server checks recorded below. Publication itself is not a separate production regression test.
 
 ## ArkShop
 
@@ -66,6 +66,8 @@ On the test server with the merged source:
 
 ### Timed rewards and kit capacity (16 December 2026)
 
+Release: [ArkShop 1.83](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v1.83). [Change details](docs/changes/arkshop-timed-rewards-and-kit-capacity.md).
+
 On the ASA test server, with stacked rewards enabled:
 
 | Case | Result |
@@ -124,6 +126,8 @@ On the test server against a fresh MariaDB test database, logged in as an admin:
 | Shutdown | Several restarts during the tests | Clean |
 
 ### MariaDB outage recovery (16–17 December 2026)
+
+Release: [Permissions 1.22.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v1.22.0). [Change details](docs/changes/permissions-database-recovery.md).
 
 On the ASA test server, using an isolated Permissions database for the table-availability checks:
 

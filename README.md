@@ -4,10 +4,12 @@ ArkShop and Permissions for **ARK: Survival Ascended**, maintained in this repos
 
 This is an independently maintained fork of [ArkServerApi/ASA-Plugins](https://github.com/ArkServerApi/ASA-Plugins). It is not affiliated with the ArkServerApi team, and the changes in it are maintained here, separately from the upstream project. The plugins are built against the [AsaApi fork](https://github.com/bushome/AsaApi), whose releases include this Permissions build. The repository also carries the AdminPermissions and BabyStasisFix plugins from upstream.
 
-| Plugin | Released | In the source since |
+| Plugin | Latest published release | What's new in this release |
 |---|---|---|
-| ArkShop | 1.82 | Startup and unload rework, atomic trades, explorer note checks, sale rollback, Gacha list form |
-| Permissions | 1.21 | Sync retry, stricter startup config, timed-group and WAL refinements |
+| ArkShop | [1.83](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v1.83) | Stacked timed-point overflow checks; kit-capacity check before payment |
+| Permissions | [1.22.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v1.22.0) | RAII ownership, first-login and reload fixes, MariaDB outage recovery and notices, SQLite durability |
+
+Both releases were published on 17 December 2026. See the release notes and [testing records](TESTING.md) for the scope of verification.
 
 ## Changes
 
@@ -20,6 +22,8 @@ Each change has its own page in [docs/changes](docs/changes/README.md) with the 
 - Amounts that overflowed in `/buy`, `/buykit` and `/sell` are refused; new `MaxAmountPerCommand` limit (default 1000). [Details](docs/changes/arkshop-amount-limits.md)
 - A failed reload keeps the old config; startup failures no longer crash the server or leave commands and hooks behind; export ordinals pinned to the official release. [Details](docs/changes/arkshop-config-and-startup.md)
 - Points only taken when the balance covers them, bound MySQL parameters, unreadable kit data never saved, trades in one transaction, balances kept in range; MariaDB Connector/C 3.4.11 and SQLite 3.54.1. [Details](docs/changes/arkshop-database-and-trades.md)
+
+- Stacked timed point rewards are checked for overflow; a kit purchase is refused before charging points if the kit-use total would exceed capacity. [Details](docs/changes/arkshop-timed-rewards-and-kit-capacity.md)
 
 **Additions**
 
@@ -36,11 +40,12 @@ Each change has its own page in [docs/changes](docs/changes/README.md) with the 
 - SQL escaping, safe group names, permission callbacks and `/groups` fixed. [Details](docs/changes/permissions-safety.md)
 - No hang at boot from the worker thread; a bad config is reported instead of thrown. [Details](docs/changes/permissions-startup-and-config.md)
 - Admins no longer lose their other groups on their first login on a map. [Details](docs/changes/permissions-ownership-and-login.md)
+- MariaDB outages at startup or during operation are recoverable without restarting the game server. Cached permissions are kept; administrators receive outage notices and writes are refused with a reason while synchronization is unavailable. Recovery requires all three permissions tables to synchronize successfully. [Details](docs/changes/permissions-database-recovery.md)
 
 **Behaviour and performance**
 
-- Extending an active timed group adds only the requested time; admin auto-add notifies subscribed plugins; cheaper SQLite commits with WAL. [Details](docs/changes/permissions-timed-groups-and-admins.md)
-- First logins don't wait on the database, players from other maps get their groups at once, and `Permissions.Reload` applies `ClusterSyncTime`. [Details](docs/changes/permissions-ownership-and-login.md)
+- Extending an active timed group adds only the requested time; admin auto-add notifies subscribed plugins; SQLite defaults to `synchronous=FULL`, with optional `SqliteFastCommits` for faster WAL commits. [Details](docs/changes/permissions-timed-groups-and-admins.md)
+- Database resources, hooks, commands and synchronization threads use RAII ownership; first logins queue database registration, players from other maps retain their groups, and `Permissions.Reload` applies `ClusterSyncTime`. [Details](docs/changes/permissions-ownership-and-login.md)
 
 ### Both plugins
 

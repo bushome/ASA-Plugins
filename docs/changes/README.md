@@ -2,7 +2,7 @@
 
 Each change made in this fork to **ArkShop** and **Permissions** has a page here: the problem, what changed, what it means for server owners, and how it was tested. The repository [README](../../README.md) lists them in short; [TESTING.md](../../TESTING.md) has the test environment and the full results.
 
-"Since 1.82" or "Since 1.21" marks changes in those releases; "after" marks changes made since, which are in the source and in the next release.
+The latest published releases are [ArkShop 1.83](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v1.83) and [Permissions 1.22.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v1.22.0), both dated 17 December 2026. The historical labels “after 1.82” and “after 1.21” refer to follow-up work included in these releases; see the individual test records for any remaining verification.
 
 New changes get a page here when they are added.
 
@@ -14,6 +14,7 @@ New changes get a page here when they are added.
 - [Explorer notes from items and kits](arkshop-explorer-notes.md)
 - [Sell entries that give items or run commands](arkshop-sell-rewards.md)
 - [Empty kits and Gacha resources](arkshop-kits-and-gacha.md)
+- [Stacked timed rewards and kit-purchase capacity (1.83)](arkshop-timed-rewards-and-kit-capacity.md)
 
 ## Permissions
 
@@ -23,6 +24,7 @@ New changes get a page here when they are added.
 - [Startup, config and the worker thread](permissions-startup-and-config.md)
 - [Timed groups, admin auto-add and SQLite commits](permissions-timed-groups-and-admins.md)
 - [First logins, resource ownership and reload](permissions-ownership-and-login.md)
+- [Database outage recovery and administrator notices (1.22.0)](permissions-database-recovery.md)
 
 ## Both plugins
 
