@@ -4,12 +4,12 @@ ArkShop and Permissions for **ARK: Survival Ascended**, maintained in this repos
 
 This is an independently maintained fork of [ArkServerApi/ASA-Plugins](https://github.com/ArkServerApi/ASA-Plugins). It is not affiliated with the ArkServerApi team, and the changes in it are maintained here, separately from the upstream project. The plugins are built against the [AsaApi fork](https://github.com/bushome/AsaApi), whose releases include this Permissions build. The repository also carries the AdminPermissions and BabyStasisFix plugins from upstream.
 
-| Plugin | Latest published release | What's new in this release |
+| Plugin | Release | What's new in this release |
 |---|---|---|
-| ArkShop | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v1.83) | Stacked timed-point overflow checks; kit-capacity check before payment |
-| Permissions | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v1.22.0) | RAII ownership, first-login and reload fixes, MariaDB outage recovery and notices, SQLite durability |
+| ArkShop | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v2.0) | Stacked timed-point overflow checks; kit-capacity check before payment |
+| Permissions | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v2.0) | RAII ownership, first-login and reload fixes, MariaDB outage recovery and notices, SQLite durability |
 
-Both releases were published on 17 December 2026. See the release notes and [testing records](TESTING.md) for the scope of verification.
+**ArkShop 2.0 and Permissions 2.0 are the next independent maintenance milestone.** The existing 2.0 release pages were created by renaming the earlier release entries; the matching 2.0 source, rebuilt packages and version-specific smoke checks must be aligned before distribution. See the [consolidated 2.0 changelog](docs/changes/asa-plugins-2.0.md) and [testing records](TESTING.md).
 
 ## Changes
 
@@ -68,7 +68,7 @@ The projects find AsaApi by a relative path, so clone the [AsaApi fork](https://
 2. Build `Permissions\Permissions.sln` (**Ark / x64**) first: ArkShop links `Permissions\out_lib\Permissions.lib`.
 3. Build `ArkShop\ArkShop.sln` (**Release / x64**).
 
-Ready-made zips are on this repository's [Releases](https://github.com/bushome/ASA-Plugins/releases) page.
+Release packages are distributed through this repository's [Releases](https://github.com/bushome/ASA-Plugins/releases) page. For a manual release, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build\Stage-Releases.ps1` from the repository root after building both plugins. It checks the manifest and DLL file versions, copies the shipped configurations alongside the DLLs, and verifies the ZIP contents under the ignored `ReleaseStaging/<version>` folder.
 
 ## AI assistance
 

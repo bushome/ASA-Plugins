@@ -50,14 +50,16 @@ jobs:
           $ref = $env:GITHUB_REF_NAME
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($ref -notmatch '^(ArkShop|Permissions)-v(.+)$') { throw "Unexpected tag $ref" }
-            $plugin = $Matches[1]; $version = $Matches[2]
-            $info = Get-Content "plugins/$plugin/Configs/PluginInfo.json" -Raw | ConvertFrom-Json
-            if ("$($info.Version)" -ne $version) { throw "Tag $ref does not match $plugin's PluginInfo.json Version $($info.Version)" }
+            $plugin = $Matches[1]; $tagVersion = $Matches[2]
           } else {
             $plugin = '${{ inputs.plugin }}'
-            $info = Get-Content "plugins/$plugin/Configs/PluginInfo.json" -Raw | ConvertFrom-Json
-            $version = "$($info.Version)"
           }
+          $manifest = & ./plugins/Build/GetPluginVersion.ps1 -Manifest "plugins/$plugin/Configs/PluginInfo.json"
+          $version = $manifest.Version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $tagVersion -cne $version) {
+            throw "Tag $ref does not match $plugin's PluginInfo.json Version $version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
           "plugins=$plugin" >> $env:GITHUB_OUTPUT
           "name=$plugin $version" >> $env:GITHUB_OUTPUT
           "tag=$plugin-v$version" >> $env:GITHUB_OUTPUT
@@ -92,7 +94,8 @@ jobs:
         run: |
           $zips = @()
           foreach ($plugin in '${{ steps.which.outputs.plugins }}'.Split(',')) {
-            $info = Get-Content "plugins/$plugin/Configs/PluginInfo.json" -Raw | ConvertFrom-Json
+            $manifest = & ./plugins/Build/GetPluginVersion.ps1 -Manifest "plugins/$plugin/Configs/PluginInfo.json"
+            if ($manifest.Version -cne '${{ steps.which.outputs.version }}') { throw "Version changed during build." }
             $stage = "stage/$plugin"
             $dir = "$stage/$plugin"
             New-Item -ItemType Directory -Force $dir | Out-Null
@@ -112,7 +115,11 @@ jobs:
             }
             Get-ChildItem "plugins/$plugin/Configs" -File | Copy-Item -Destination $dir
 
-            $zip = "$plugin-$($info.Version).zip"
+            $actual = (Get-Item -LiteralPath "$dir/$plugin.dll").VersionInfo
+            if ($actual.ProductVersion -cne $manifest.Version -or $actual.FileVersion -cne $manifest.FileVersion) {
+              throw "$plugin DLL version mismatch: expected $($manifest.Version) / $($manifest.FileVersion); found $($actual.ProductVersion) / $($actual.FileVersion)"
+            }
+            $zip = "$plugin-$($manifest.Version).zip"
             Compress-Archive -Path "$stage/*" -DestinationPath $zip
             $zips += $zip
             Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200

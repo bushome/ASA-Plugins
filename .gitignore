@@ -385,3 +385,6 @@ FodyWeavers.xsd
 /BabyStasisFix/.vs/BabyStasisFix
 /BabyStasisFix/BabyStasisFix/x64
 /BabyStasisFix/x64
+
+# Local release packaging; binaries belong in GitHub release assets.
+/ReleaseStaging/

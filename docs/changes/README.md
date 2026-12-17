@@ -4,7 +4,7 @@ Each change made in this fork to **ArkShop** and **Permissions** has a page here
 
 The latest published releases are [ArkShop 1.83](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v1.83) and [Permissions 1.22.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v1.22.0), both dated 17 December 2026. The historical labels “after 1.82” and “after 1.21” refer to follow-up work included in these releases; see the individual test records for any remaining verification.
 
-New changes get a page here when they are added.
+New changes get a page here when they are added. The [2.0 consolidated changelog](asa-plugins-2.0.md) collects the independently maintained ArkShop and Permissions baseline, installation notes and final release checks.
 
 ## ArkShop
 
