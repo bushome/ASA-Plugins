@@ -6,8 +6,8 @@ This is an independently maintained fork of [ArkServerApi/ASA-Plugins](https://g
 
 | Plugin | Latest published release | What's new in this release |
 |---|---|---|
-| ArkShop | [1.83](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v1.83) | Stacked timed-point overflow checks; kit-capacity check before payment |
-| Permissions | [1.22.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v1.22.0) | RAII ownership, first-login and reload fixes, MariaDB outage recovery and notices, SQLite durability |
+| ArkShop | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v1.83) | Stacked timed-point overflow checks; kit-capacity check before payment |
+| Permissions | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v1.22.0) | RAII ownership, first-login and reload fixes, MariaDB outage recovery and notices, SQLite durability |
 
 Both releases were published on 17 December 2026. See the release notes and [testing records](TESTING.md) for the scope of verification.
 
