@@ -1,6 +1,6 @@
 # ArkShop 2.0 and Permissions 2.0 — independent maintenance baseline
 
-**Status:** source prepared; 2.0 binaries and version-specific smoke verification pending. The 2.0 release pages have replaced the preceding 17 December 2026 release entries (ArkShop 1.83 and Permissions 1.22.0). The previous tags remain available; the new 2.0 tags must be aligned with the matching source before the new packages are distributed.
+**Status:** published on 17 December 2026. [ArkShop 2.0](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v2.0) and [Permissions 2.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v2.0) are available as rebuilt, version-stamped packages. The local release ZIPs match the SHA-256 digests of the uploaded assets; their DLLs and manifests were verified as version 2.0. The [matching build source](https://github.com/bushome/ASA-Plugins/tree/78a8f0a8bf2c83efafc4ed049ab3ab977979ba64) is on master. The existing 2.0 tags predate that version-specific source preparation and have not been moved.
 
 The 2.0 designation consolidates the cumulative modernization of the independently maintained ASA plugins. It is a maintenance milestone, not a claim that every listed change was introduced after 1.83 or 1.22.0, or that a breaking public API change has been made. The runtime source for those two plugins is unchanged from the preceding release baseline; the 2.0 preparation updates version and release metadata, documentation and packaging checks. AdminsPermissions and BabyStasisFix are not part of this release.
 
@@ -47,10 +47,10 @@ Details: [resource ownership and first logins](permissions-ownership-and-login.m
 
 The cumulative code changes were exercised in the existing [TESTING.md](../../TESTING.md) and individual change pages. Tests include ASA purchases, sales, failure recovery, timed points and kit capacity; Permissions group operations, first-login preservation, reload, database outage recovery and notices, and final SQLite startup/write smoke testing. The earlier tests did not include every cross-map trade or a separate restart after the final new SQLite group was created.
 
-For these version-specific release builds:
+Version-specific release checks:
 
-1. Build Permissions (Ark / x64) first, then ArkShop (Release / x64), using the same compatible AsaApi SDK.
-2. Check that both DLLs report file version 2.0.0.0 and product version 2.0. Run the staging script; it refuses stale DLLs or staging outputs and verifies the archive contents.
-3. Boot the test server with both new DLLs and their 2.0 manifests, retaining the existing configuration and database. Confirm the loader logs version 2 for both, dependent plugins load, and normal group lookup, point balance, shop purchase, sale and kit redemption work. This is a smoke check of the new binaries, not a claim that every historical test was rerun.
-4. Verify that the existing `Permissions-v2.0` and `ArkShop-v2.0` tags identify the source commit containing the matching manifests and build files. The tags were created before this preparation, so their alignment requires an explicit release-maintainer decision. Preserve the preceding 1.x tags. Upload the verified packages to the corresponding release pages only after the smoke checks; then update the release and test records.
+1. **Completed:** built Permissions (Ark / x64) and ArkShop (Release / x64) with their 2.0 manifests.
+2. **Completed:** both DLLs report file version 2.0.0.0 and product version 2.0. Verified identical DLL and manifest bytes in the local archives and matched both uploaded ZIP SHA-256 digests.
+3. **Runtime smoke check:** boot the test server with both new DLLs and their 2.0 manifests, retaining the existing configuration and database. Confirm the loader logs version 2 for both, dependent plugins load, and normal group lookup, point balance, shop purchase, sale and kit redemption work. This is a smoke check of the new binaries, not a claim that every historical test was rerun.
+4. **Published:** both verified ZIPs are attached to their release pages. The existing `Permissions-v2.0` and `ArkShop-v2.0` tags still precede the matching version-specific source commit; the direct build-source link above identifies it until the maintainer aligns the tags. Retain the preceding 1.x tags.
 

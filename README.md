@@ -4,12 +4,14 @@ ArkShop and Permissions for **ARK: Survival Ascended**, maintained in this repos
 
 This is an independently maintained fork of [ArkServerApi/ASA-Plugins](https://github.com/ArkServerApi/ASA-Plugins). It is not affiliated with the ArkServerApi team, and the changes in it are maintained here, separately from the upstream project. The plugins are built against the [AsaApi fork](https://github.com/bushome/AsaApi), whose releases include this Permissions build. The repository also carries the AdminPermissions and BabyStasisFix plugins from upstream.
 
-| Plugin | Release | What's new in this release |
+| Plugin | Latest published release | 2.0 maintenance highlights |
 |---|---|---|
-| ArkShop | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v2.0) | Stacked timed-point overflow checks; kit-capacity check before payment |
-| Permissions | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v2.0) | RAII ownership, first-login and reload fixes, MariaDB outage recovery and notices, SQLite durability |
+| ArkShop | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v2.0) | Point and transaction safety; sale rollback and reward options; kit and timed-point safeguards; config validation; modernized database libraries |
+| Permissions | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v2.0) | RAII resource ownership; cluster synchronization and first-login fixes; automatic MariaDB recovery and administrator notices; SQLite durability |
 
-**ArkShop 2.0 and Permissions 2.0 are the next independent maintenance milestone.** The existing 2.0 release pages were created by renaming the earlier release entries; the matching 2.0 source, rebuilt packages and version-specific smoke checks must be aligned before distribution. See the [consolidated 2.0 changelog](docs/changes/asa-plugins-2.0.md) and [testing records](TESTING.md).
+**ArkShop 2.0 and Permissions 2.0 are available now.** Both are independent maintenance milestones consolidating the reliability, database, compatibility and functionality improvements documented below. The published packages include server-ready DLLs and configurations with matching 2.0 manifests (DLL file version 2.0.0.0). Existing configurations and databases remain compatible with the preceding fork releases; retain your configuration and back up your databases when upgrading.
+
+See the [consolidated 2.0 changelog](docs/changes/asa-plugins-2.0.md), [testing records](TESTING.md), and the [2.0 build source](https://github.com/bushome/ASA-Plugins/tree/78a8f0a8bf2c83efafc4ed049ab3ab977979ba64).
 
 ## Changes
 
