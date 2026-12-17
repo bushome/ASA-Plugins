@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <fstream>
 #include <mutex>
@@ -453,7 +454,7 @@ namespace Permissions
 
 		const FString group = *parsed[1];
 
-		return database->AddGroup(group);
+		return Permissions::AddGroup(group);
 	}
 
 	void AddGroupCmd(APlayerController* player_controller, FString* cmd, bool)
@@ -485,7 +486,7 @@ namespace Permissions
 
 		const FString group = *parsed[1];
 
-		return database->RemoveGroup(group);
+		return Permissions::RemoveGroup(group);
 	}
 
 	void RemoveGroupCmd(APlayerController* player_controller, FString* cmd, bool)
@@ -516,7 +517,7 @@ namespace Permissions
 		const FString group = *parsed[1];
 		const FString permission = *parsed[2];
 
-		return database->GroupGrantPermission(group, permission);
+		return Permissions::GroupGrantPermission(group, permission);
 	}
 
 	void GroupGrantPermissionCmd(APlayerController* player_controller, FString* cmd, bool)
@@ -549,7 +550,7 @@ namespace Permissions
 		const FString group = *parsed[1];
 		const FString permission = *parsed[2];
 
-		return database->GroupRevokePermission(group, permission);
+		return Permissions::GroupRevokePermission(group, permission);
 	}
 
 	void GroupRevokePermissionCmd(APlayerController* player_controller, FString* cmd, bool)
@@ -885,10 +886,18 @@ namespace Permissions
 	// Everything Permissions registers or starts. Members are destroyed in reverse order: the
 	// commands and the timer are removed first, then the hooks, then the worker is stopped and
 	// joined. The database itself (Permissions::database) is reset after this in Plugin_Unload.
+	struct AdminOutageNotice
+	{
+		TWeakObjectPtr<APlayerController> player;
+		std::chrono::steady_clock::time_point due;
+		bool sent;
+	};
+
 	struct PluginState
 	{
 		SyncWorker sync;
 		Hooks::Installed hooks;
+		std::vector<AdminOutageNotice> outage_notices; // game thread only
 		std::vector<PluginGuards::Registration> registrations;
 	};
 
@@ -988,8 +997,55 @@ namespace Permissions
 		worker.wake.notify_one();
 	}
 
+	// Do not send during ClientNotifyAdmin: the client may still be loading, and the RPC
+	// is not guaranteed to fire on every reconnect. Track weak controller identities so a
+	// reconnect gets a fresh notice and no disconnected controller is retained.
+	void NotifyAdminsOfOutage()
+	{
+		if (!state || !database)
+			return;
+		auto& notices = state->outage_notices;
+		const auto reason = database->UnavailableReason();
+		if (!reason)
+		{
+			notices.clear(); // rearm for the next outage
+			return;
+		}
+		auto* world = AsaApi::GetApiUtils().GetWorld();
+		if (!world)
+			return;
+		const auto now = std::chrono::steady_clock::now();
+		std::vector<AdminOutageNotice> current;
+		for (auto controller : world->PlayerControllerListField())
+		{
+			auto* pc = static_cast<AShooterPlayerController*>(controller.Get());
+			if (!pc || !pc->PlayerStateField().Get() || !pc->HasClientLoadedCurrentWorld())
+				continue;
+			FString eos_id;
+			pc->GetUniqueNetIdAsString(&eos_id);
+			const bool cached_admin = !eos_id.IsEmpty() && database->GetPlayerGroups(eos_id).Contains(FString("Admins"));
+			if (!pc->bIsAdmin()() && !cached_admin)
+				continue;
+			const auto it = std::find_if(notices.begin(), notices.end(), [pc](const auto& entry)
+			{
+				auto player = entry.player; // SDK weak-pointer Get() is non-const
+				return player.Get() == pc;
+			});
+			auto& entry = current.emplace_back(it == notices.end() ?
+				AdminOutageNotice{controller, now + std::chrono::seconds(5), false} : *it);
+			if (!entry.sent && now >= entry.due)
+			{
+				const FString notice(reason->c_str());
+				AsaApi::GetApiUtils().SendServerMessage(pc, FColorList::Red, L"{}", *notice);
+				entry.sent = true;
+			}
+		}
+		notices = std::move(current); // forget disconnected or no-longer-admin players
+	}
+
 	void DatabaseSync()
 	{
+		PluginGuards::Guarded("Permissions outage notices", NotifyAdminsOfOutage, [] {});
 		DrainPermissionNotifications();
 		if (!state || (!syncRetryPending && difftime(time(0), lastDatabaseSyncTime) < SyncFrequency))
 			return;

@@ -47,6 +47,8 @@ public:
 			{
 				db_.store(connection);
 				tables_ready_ = SetupTables(*connection);
+				if (!tables_ready_)
+					MarkUnavailable(std::string("couldn't create the Permissions tables: ") + connection->error_message());
 			}
 			else
 				MarkUnavailable(connection->open_error());
@@ -888,8 +890,13 @@ public:
 			db_.store(connection);
 		}
 
-		MarkAvailable();
-		return ReadAndApplySync();
+		// A successful ping does not mean the Permissions tables can be read. Keep the outage
+		// active until every table has been read and the snapshot applied.
+		bool complete = false;
+		const bool synced = ReadAndApplySync(&complete);
+		if (complete)
+			MarkAvailable();
+		return synced;
 	}
 
 	std::optional<std::string> UnavailableReason() const override
@@ -927,7 +934,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			MarkUnavailable(fmt::format("{}: {}", __FUNCTION__, exception.what()));
 			return false;
 		}
 	}
@@ -947,7 +954,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			MarkUnavailable(fmt::format("{}: {}", __FUNCTION__, exception.what()));
 			return std::nullopt;
 		}
 
@@ -969,7 +976,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			MarkUnavailable(fmt::format("{}: {}", __FUNCTION__, exception.what()));
 			return std::nullopt;
 		}
 
@@ -991,7 +998,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			MarkUnavailable(fmt::format("{}: {}", __FUNCTION__, exception.what()));
 			return std::nullopt;
 		}
 
