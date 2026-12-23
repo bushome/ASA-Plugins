@@ -28,6 +28,9 @@ public:
 		std::string table_players, const int port, std::string table_log, bool ssl = true, bool ssl_verify = false)
 		: table_players_(move(table_players)), table_log_(move(table_log))
 	{
+		// For the log. Never add the password
+		const std::string target = fmt::format("MySQL/MariaDB database '{}' on {}:{}", db_name, server, port);
+
 		try
 		{
 			daotk::mysql::connect_options options;
@@ -49,7 +52,7 @@ public:
 			bool result = db_.open(options);
 			if (!result)
 			{
-				Log::GetLog()->critical("Failed to open database connection check your settings!");
+				Log::GetLog()->critical("Failed to connect to {}: {}. Check the Mysql settings in config.json.", target, db_.open_error());
 				if (ssl_verify)
 				{
 					Log::GetLog()->critical("MysqlSSLVerify is on: the server must support TLS and its certificate must be trusted by this machine.");
@@ -76,11 +79,25 @@ public:
 				"BuyerDate DATETIME DEFAULT CURRENT_TIMESTAMP,"
 				"PRIMARY KEY(Id),"
 				"INDEX idx_eosid (EosId ASC));", table_log_));
+
+			try
+			{
+				db_.query(fmt::format("SELECT EosId FROM {} LIMIT 0;", table_players_));
+			}
+			catch (const std::exception& exception)
+			{
+				Log::GetLog()->critical("Table '{}' in {} can't be used by ArkShop for ASA: {}. ArkShop for ASE uses the same table "
+					"name: give each game its own database, or set another MysqlPlayersTable in config.json.",
+					table_players_, target, exception.what());
+				return;
+			}
+
+			Log::GetLog()->info("Using {}, table '{}'", target, table_players_);
 			ready_ = true;
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			Log::GetLog()->critical("Failed to create the tables in {}: {}", target, exception.what());
 		}
 	}
 

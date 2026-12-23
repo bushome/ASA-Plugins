@@ -779,8 +779,14 @@ namespace daotk {
 		protected:
 			MYSQL* my_conn;
 			mutable std::mutex mutex;	// mutex needs to be locked while using a prepared stmt
+			std::string open_error_;
 
 		public:
+			// why the last open() failed
+			const std::string& open_error() const {
+				return open_error_;
+			}
+
 			// open a connection (close the old one if already open), return true if successful
 			bool open(const connect_options& options) {
 				if (is_open()) close();
@@ -805,6 +811,8 @@ namespace daotk {
 				mysql_options(my_conn, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &ssl_verify);
 
 				if (nullptr == mysql_real_connect(my_conn, options.server.c_str(), options.username.c_str(), options.password.c_str(), options.dbname.c_str(), options.port, NULL, options.client_flag)) {
+					// Kept for open_error(): the reason is gone once the handle is closed
+					open_error_ = "(" + std::to_string(mysql_errno(my_conn)) + ") " + mysql_error(my_conn);
 					mysql_close(my_conn);
 					my_conn = nullptr;
 					return false;

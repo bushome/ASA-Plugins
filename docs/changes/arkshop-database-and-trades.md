@@ -17,6 +17,9 @@
 - Kit data that couldn't be read is never saved; the player gets "Your kit data couldn't be read" and the row stays unchanged.
 - A trade runs as one database transaction: both sides change or neither does. If the trade can't be confirmed, the player gets the new `TradeFailed` message. On MySQL and MariaDB the players table must use a transactional storage engine (InnoDB, for example); otherwise trades are refused with an error in the log.
 - Credits that would pass 2,147,483,647 are refused, and `TotalSpent` stays in the `int` range on both backends.
+- The log says at startup which database is in use: the MySQL/MariaDB host, database and table, or the SQLite file. The password is never logged. Before, a shop left on SQLite because `UseMysql` was off looked the same as one connected to MariaDB.
+- A failed connection is logged with the server's reason, such as a wrong password or no access to the database.
+- ArkShop doesn't start on a players table made by ArkShop for ASE, and says why. Before, it started and every player lookup failed. Both games use the table name `ArkShopPlayers` but different player IDs, so each needs its own database or another `MysqlPlayersTable`.
 - MariaDB Connector/C 3.4.11, with the `MysqlSSL` and `MysqlSSLVerify` settings, and SQLite 3.54.1.
 
 ## How to verify it yourself
@@ -34,3 +37,5 @@ The atomic spend and parameter binding were also tested with a stand-alone harne
 ## Testing
 
 The database layer was compiled outside the game and run against MariaDB 10.11 with Connector/C 3.4.11 under three `sql_mode` settings: an id with `'` and `\` round-trips, an injection string matches nothing, the conditional spend allows the exact balance and refuses overspending, a 128 KB kit JSON and UTF-8 names round-trip, a missing table fails cleanly, and TLS settings work with and without TLS on the server. In game: buying, selling, kits, trades and the unreadable-kit case. See [TESTING.md](../../TESTING.md#arkshop).
+
+The startup messages were checked on 23 December 2026 with the plugin's database code compiled on Linux against MariaDB 10.11: an empty and an existing database, a missing database, a user without the right to create tables, a wrong password, no server, an empty database name, and a table made by the other game's ArkShop. Not run in game yet.

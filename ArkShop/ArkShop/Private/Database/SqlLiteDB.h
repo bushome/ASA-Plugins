@@ -16,9 +16,10 @@ class SqlLite : public IDatabase
 {
 public:
 	explicit SqlLite(const std::string& path)
-		: db_(path.empty()
+		: db_path_(path.empty()
 			? AsaApi::Tools::GetCurrentDir() + "/ArkApi/Plugins/ArkShop/ArkShop.db"
-			: path)
+			: path),
+		db_(db_path_)
 	{
 		try
 		{
@@ -29,6 +30,7 @@ public:
 				"Points integer default 0,"
 				"TotalSpent integer default 0"
 				");";
+			Log::GetLog()->info("Using the SQLite database {} (UseMysql is off in config.json)", db_path_);
 			ready_ = true;
 		}
 		catch (const std::exception& exception)
@@ -311,6 +313,7 @@ public:
 
 private:
 	std::mutex dbMutex_;
+	std::string db_path_; // before db_, which is opened with it
 	sqlite::database db_;
 	bool ready_ = false;
 };
