@@ -21,7 +21,7 @@ permissions:
 
 env:
   API_REPO: bushome/AsaApi
-  API_REF: v2.11-bb.2
+  API_REF: v3.2
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
 
 jobs:
@@ -64,7 +64,35 @@ jobs:
           "name=$plugin $version" >> $env:GITHUB_OUTPUT
           "tag=$plugin-v$version" >> $env:GITHUB_OUTPUT
 
+      # Publishing a draft by hand creates its tag, which starts this workflow again. Never replace the
+      # files of a public release, and never build into a draft or tag that belongs to another commit.
+      - name: Check the release this run would write to
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.which.outputs.tag }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY; $tag = $env:RELEASE_TAG
+          $lines = @(gh api "repos/$repo/releases" --paginate --jq '.[] | [.tag_name, .draft, .target_commitish] | @tsv')
+          if ($LASTEXITCODE -ne 0) { throw "Unable to check existing releases" }
+          $found = @($lines | Where-Object { $_ -and $_.Split("`t")[0] -ceq $tag })
+          if ($found | Where-Object { $_.Split("`t")[1] -eq 'false' }) {
+            if ($env:GITHUB_REF_TYPE -ne 'tag') { throw "Release $tag is already public. Raise the Version in PluginInfo.json for a new release." }
+            Write-Host "Release $tag is already public; leaving it unchanged."
+            "skip=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $other = @($found | Where-Object { $_.Split("`t")[2] -ne $env:GITHUB_SHA })
+          if ($other) { throw "A draft for $tag was made from $($other[0].Split("`t")[2]), not $env:GITHUB_SHA. Delete that draft, then run this again." }
+          $refs = @(git ls-remote "https://github.com/$repo.git" "refs/tags/$tag" "refs/tags/$tag^{}")
+          if ($LASTEXITCODE -ne 0) { throw "Unable to check existing tags" }
+          if ($refs) {
+            $commit = $refs[-1].Split("`t")[0]
+            if ($commit -ne $env:GITHUB_SHA) { throw "Tag $tag already points to $commit, not $env:GITHUB_SHA. Delete the tag or raise the Version in PluginInfo.json." }
+          }
+
       - name: vcpkg binary cache
+        if: steps.existing.outputs.skip != 'true'
         uses: actions/cache@v5
         with:
           path: vcpkg-cache
@@ -72,24 +100,29 @@ jobs:
           restore-keys: vcpkg-
 
       - name: Prepare vcpkg
+        if: steps.existing.outputs.skip != 'true'
         run: |
           New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
           vcpkg integrate install
 
       - uses: microsoft/setup-msbuild@v3
+        if: steps.existing.outputs.skip != 'true'
 
       - name: Build AsaApi (headers, AsaApi.lib and its vcpkg includes)
+        if: steps.existing.outputs.skip != 'true'
         run: msbuild AsaApi/AsaApi.sln /m /p:Configuration=Release /p:Platform=x64
 
       # ArkShop links Permissions.lib, so Permissions is always built.
       - name: Build Permissions
+        if: steps.existing.outputs.skip != 'true'
         run: msbuild plugins/Permissions/Permissions.sln /m /p:Configuration=Ark /p:Platform=x64
 
       - name: Build ArkShop
-        if: contains(steps.which.outputs.plugins, 'ArkShop')
+        if: steps.existing.outputs.skip != 'true' && contains(steps.which.outputs.plugins, 'ArkShop')
         run: msbuild plugins/ArkShop/ArkShop.sln /m /p:Configuration=Release /p:Platform=x64
 
       - name: Package
+        if: steps.existing.outputs.skip != 'true'
         id: package
         run: |
           $zips = @()
@@ -130,6 +163,7 @@ jobs:
 
 
       - name: Release (draft when run by hand)
+        if: steps.existing.outputs.skip != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.which.outputs.tag }}
@@ -143,3 +177,17 @@ jobs:
 
             See the [change pages](https://github.com/bushome/ASA-Plugins/blob/master/docs/changes/README.md) for what changed.
           files: ${{ steps.package.outputs.files }}
+
+      - name: Check that the release points to the built commit
+        if: steps.existing.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.which.outputs.tag }}
+        run: |
+          $lines = @(gh api "repos/$env:GITHUB_REPOSITORY/releases" --paginate --jq '.[] | [.tag_name, .draft, .target_commitish] | @tsv')
+          if ($LASTEXITCODE -ne 0) { throw "Unable to check the release" }
+          $found = @($lines | Where-Object { $_ -and $_.Split("`t")[0] -ceq $env:RELEASE_TAG })
+          if ($found.Count -ne 1) { throw "Expected one release for $env:RELEASE_TAG, found $($found.Count)" }
+          $target = $found[0].Split("`t")[2]
+          if ($env:GITHUB_REF_TYPE -ne 'tag' -and $target -ne $env:GITHUB_SHA) { throw "The draft points to $target, not $env:GITHUB_SHA. Don't publish it." }
+          "Release $env:RELEASE_TAG built from $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
