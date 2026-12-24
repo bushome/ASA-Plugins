@@ -40,7 +40,7 @@ Each change has its own page in [docs/changes](docs/changes/README.md) with the 
 
 - `Permissions.RemoveGroup` no longer crashes the server on SQLite. [Details](docs/changes/permissions-removegroup-crash.md)
 - A failed sync keeps everyone's groups and is retried; syncs don't stall permission checks. [Details](docs/changes/permissions-sync.md)
-- SQL escaping, safe group names, permission callbacks and `/groups` fixed. [Details](docs/changes/permissions-safety.md)
+- SQL escaping, safe group names, permission callbacks and `/groups` fixed; an error in another plugin's callback is contained (2.1). [Details](docs/changes/permissions-safety.md)
 - No hang at boot from the worker thread; a bad config is reported instead of thrown. [Details](docs/changes/permissions-startup-and-config.md)
 - Admins no longer lose their other groups on their first login on a map. [Details](docs/changes/permissions-ownership-and-login.md)
 - MariaDB outages at startup or during operation are recoverable without restarting the game server. Cached permissions are kept; administrators receive outage notices and writes are refused with a reason while synchronization is unavailable. Recovery requires all three permissions tables to synchronize successfully. [Details](docs/changes/permissions-database-recovery.md)

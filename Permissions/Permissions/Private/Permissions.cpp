@@ -2,9 +2,12 @@
 
 #include "Main.h"
 
+#include <algorithm>
 #include <atomic>
 #include <deque>
 #include <mutex>
+#include <string>
+#include <unordered_set>
 
 struct PermissionCallback
 {
@@ -75,6 +78,45 @@ namespace Permissions
 			throw std::runtime_error("Permissions callback registration must run on the game thread");
 	}
 
+	// Removing is a no-op once Permissions has stopped (another plugin may unload after it)
+	bool CanRemoveRegistration()
+	{
+		if (callback_thread_id.load() == 0)
+			return false;
+		RequirePermissionCallbackThread();
+		return true;
+	}
+
+	// A subscriber or callback belongs to another plugin: an exception from it is logged, not passed on.
+	// Logged once per name: a broken callback would otherwise fill the log on every group lookup.
+	std::unordered_set<std::string> reported_subscribers;
+
+	void ReportSubscriberError(const FString& name, const char* what)
+	{
+		const std::string key = name.ToString();
+		if (!reported_subscribers.insert(key).second)
+			return;
+		Log::GetLog()->warn("Permissions subscriber '{}' threw: {} (further errors from it are not logged)", key,
+			what ? what : "unknown exception");
+	}
+
+	template <typename F>
+	void CallSubscriber(const FString& name, F&& call)
+	{
+		try
+		{
+			call();
+		}
+		catch (const std::exception& error)
+		{
+			ReportSubscriberError(name, error.what());
+		}
+		catch (...)
+		{
+			ReportSubscriberError(name, nullptr);
+		}
+	}
+
 	void DrainPermissionNotifications()
 	{
 		std::deque<std::function<void()>> queued;
@@ -83,19 +125,21 @@ namespace Permissions
 			queued.swap(queued_notifications);
 		}
 		for (auto& event : queued)
-		{
-			try { event(); }
-			catch (const std::exception& error)
-			{
-				Log::GetLog()->warn("Permissions notification failed: {}", error.what());
-			}
-		}
+			event();
 	}
 
+	// Iterating a copy keeps the loop valid if a callback adds or removes registrations; each entry is
+	// checked again before it's called, so one removed during the loop is skipped.
 	template <typename Entry>
 	std::vector<std::weak_ptr<Entry>> SnapshotCallbacks(const std::vector<std::shared_ptr<Entry>>& callbacks)
 	{
 		return {callbacks.begin(), callbacks.end()};
+	}
+
+	template <typename Entry>
+	bool StillRegistered(const std::vector<std::shared_ptr<Entry>>& callbacks, const std::shared_ptr<Entry>& entry)
+	{
+		return entry && std::find(callbacks.begin(), callbacks.end(), entry) != callbacks.end();
 	}
 
 #pragma region Subscribers
@@ -121,7 +165,8 @@ namespace Permissions
 	/// <param name="CallbackName"></param>
 	void UnSubscribePermissionGroupUpdatedCallback(FString CallbackName)
 	{
-		RequirePermissionCallbackThread();
+		if (!CanRemoveRegistration())
+			return;
 		auto iter = std::find_if(permissionGroupUpdatedSubscribers.begin(), permissionGroupUpdatedSubscribers.end(),
 			[&CallbackName](const std::shared_ptr<PermissionGroupUpdatedCallback>& data) -> bool {return data->SubscriberUID == CallbackName; });
 
@@ -146,8 +191,8 @@ namespace Permissions
 		for (const auto& entry : SnapshotCallbacks(permissionGroupUpdatedSubscribers))
 		{
 			const auto subscriber = entry.lock();
-			if (subscriber && std::find(permissionGroupUpdatedSubscribers.begin(), permissionGroupUpdatedSubscribers.end(), subscriber) != permissionGroupUpdatedSubscribers.end())
-				subscriber->callback(eos_id, tribeid);
+			if (StillRegistered(permissionGroupUpdatedSubscribers, subscriber))
+				CallSubscriber(subscriber->SubscriberUID, [&] { subscriber->callback(eos_id, tribeid); });
 		}
 	}
 
@@ -170,7 +215,8 @@ namespace Permissions
 	/// <param name="CallbackName"></param>
 	void UnSubscribePermissionGroupUpdatedDetailedCallback(FString CallbackName)
 	{
-		RequirePermissionCallbackThread();
+		if (!CanRemoveRegistration())
+			return;
 		auto iter = std::find_if(permissionGroupUpdatedDetailedSubscribers.begin(), permissionGroupUpdatedDetailedSubscribers.end(),
 			[&CallbackName](const std::shared_ptr<PermissionGroupUpdatedDetailedCallback>& data) -> bool {return data->SubscriberUID == CallbackName; });
 
@@ -199,8 +245,8 @@ namespace Permissions
 		for (const auto& entry : SnapshotCallbacks(permissionGroupUpdatedDetailedSubscribers))
 		{
 			const auto subscriber = entry.lock();
-			if (subscriber && std::find(permissionGroupUpdatedDetailedSubscribers.begin(), permissionGroupUpdatedDetailedSubscribers.end(), subscriber) != permissionGroupUpdatedDetailedSubscribers.end())
-				subscriber->callback(eosId, tribeId, groupChanged, bAddedGroup, bIsTimedGroup, bIsTribeGroup);
+			if (StillRegistered(permissionGroupUpdatedDetailedSubscribers, subscriber))
+				CallSubscriber(subscriber->SubscriberUID, [&] { subscriber->callback(eosId, tribeId, groupChanged, bAddedGroup, bIsTimedGroup, bIsTribeGroup); });
 		}
 	}
 
@@ -212,7 +258,8 @@ namespace Permissions
 		playerPermissionCallbacks.push_back(std::make_shared<PermissionCallback>(CallbackName, onlyCheckOnline, cacheBySteamId, cacheByTribe, callback));
 	}
 	void RemovePlayerPermissionCallback(FString CallbackName) {
-		RequirePermissionCallbackThread();
+		if (!CanRemoveRegistration())
+			return;
 		auto iter = std::find_if(playerPermissionCallbacks.begin(), playerPermissionCallbacks.end(),
 			[&CallbackName](const std::shared_ptr<PermissionCallback>& data) -> bool {return data->command == CallbackName; });
 
@@ -228,6 +275,7 @@ namespace Permissions
 			std::lock_guard lock(notifications_mutex);
 			queued_notifications.clear();
 		}
+		reported_subscribers.clear();
 		permissionGroupUpdatedSubscribers.clear();
 		permissionGroupUpdatedDetailedSubscribers.clear();
 		playerPermissionCallbacks.clear();
@@ -240,8 +288,7 @@ namespace Permissions
 		for (const auto& entry : SnapshotCallbacks(playerPermissionCallbacks))
 		{
 			const auto permissionCallback = entry.lock();
-			if (!permissionCallback || (permissionCallback->onlyCheckOnline && !isOnline) ||
-			    std::find(playerPermissionCallbacks.begin(), playerPermissionCallbacks.end(), permissionCallback) == playerPermissionCallbacks.end())
+			if (!StillRegistered(playerPermissionCallbacks, permissionCallback) || (permissionCallback->onlyCheckOnline && !isOnline))
 				continue;
 
 			// Each callback has its own cache entry, so one callback's cached result can't stand in for another's.
@@ -256,7 +303,14 @@ namespace Permissions
 			{
 				// The callback may fill in the tribe id (it gets a pointer), so the tribe cache uses the value after the call.
 				int callbackTribeId = tribeId;
-				callbackGroups = permissionCallback->callback(eos_id, &callbackTribeId);
+				bool answered = false;
+				CallSubscriber(permissionCallback->command, [&]
+				{
+					callbackGroups = permissionCallback->callback(eos_id, &callbackTribeId);
+					answered = true;
+				});
+				if (!answered)
+					continue;
 				if (permissionCallback->cacheBySteamId)
 					database->UpdatePlayerGroupCallbacks(eos_id, permissionCallback->command, callbackGroups);
 				if (permissionCallback->cacheByTribe && callbackTribeId > 0)
