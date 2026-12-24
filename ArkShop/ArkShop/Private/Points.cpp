@@ -136,6 +136,9 @@ namespace ArkShop::Points
 	 */
 	void Trade(AShooterPlayerController* player_controller, FString* message, int, int senderPlatform)
 	{
+		if (!IsDatabaseAvailable(player_controller))
+			return;
+
 		const FString& sender_eos_id = AsaApi::IApiUtils::GetEOSIDFromController(player_controller);
 
 		if (DBHelper::IsPlayerExists(sender_eos_id))
@@ -243,6 +246,9 @@ namespace ArkShop::Points
 
 	void PrintPoints(AShooterPlayerController* player_controller, FString* /*unused*/, int, int senderPlatform)
 	{
+		if (!IsDatabaseAvailable(player_controller))
+			return;
+
 		const FString& eos_id = AsaApi::IApiUtils::GetEOSIDFromController(player_controller);
 
 		if (DBHelper::IsPlayerExists(eos_id))

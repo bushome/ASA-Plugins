@@ -25,6 +25,7 @@ Each change has its own page in [docs/changes](docs/changes/README.md) with the 
 - A failed reload keeps the old config; startup failures no longer crash the server or leave commands and hooks behind; export ordinals pinned to the official release. [Details](docs/changes/arkshop-config-and-startup.md)
 - Points only taken when the balance covers them, bound MySQL parameters, unreadable kit data never saved, trades in one transaction, balances kept in range; MariaDB Connector/C 3.4.11 and SQLite 3.54.1. [Details](docs/changes/arkshop-database-and-trades.md)
 
+- A MySQL or MariaDB server that stops answering no longer holds up the map; the shop pauses and carries on by itself, also when the database is down at the start (2.1). [Details](docs/changes/arkshop-database-outages.md)
 - Stacked timed point rewards are checked for overflow; a kit purchase is refused before charging points if the kit-use total would exceed capacity. [Details](docs/changes/arkshop-timed-rewards-and-kit-capacity.md)
 
 **Additions**

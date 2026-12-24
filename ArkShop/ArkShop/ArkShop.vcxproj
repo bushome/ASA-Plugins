@@ -68,6 +68,7 @@
     <ClInclude Include="Private\ArkShop.h" />
     <ClInclude Include="Private\Database\IDatabase.h" />
     <ClInclude Include="Private\Database\MysqlDB.h" />
+    <ClInclude Include="Private\Database\MysqlOutage.h" />
     <ClInclude Include="Private\Database\SqlLiteDB.h" />
     <ClInclude Include="Private\ExplorerNotes.h" />
     <ClInclude Include="Private\Guard.h" />

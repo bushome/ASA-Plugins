@@ -117,6 +117,21 @@ namespace daotk {
 			}
 		};
 
+		// A statement that couldn't be prepared; nothing was run (added for ArkShop)
+		class prepare_error : public std::runtime_error {
+			unsigned int err_number;
+
+		public:
+			prepare_error(unsigned int number, const std::string& message)
+				: std::runtime_error("Failed to prepare stmt: " + message), err_number(number)
+			{
+			}
+
+			unsigned int error_number() const {
+				return err_number;
+			}
+		};
+
 		class mysqlpp_exception : public std::exception {
 		public:
 			enum error_code {
@@ -768,6 +783,8 @@ namespace daotk {
 			unsigned long client_flag;
 			bool ssl_enforce;
 			bool ssl_verify_server_cert;
+			unsigned int read_timeout = 0;	// seconds; 0 = libmariadb default (no limit)
+			unsigned int write_timeout = 0;	// seconds; 0 = libmariadb default (no limit)
 		};
 
 
@@ -803,6 +820,8 @@ namespace daotk {
 				if (!options.charset.empty()) mysql_options(my_conn, MYSQL_SET_CHARSET_NAME, options.charset.c_str());
 				if (!options.init_command.empty()) mysql_options(my_conn, MYSQL_INIT_COMMAND, options.init_command.c_str());
 				if (options.timeout > 0) mysql_options(my_conn, MYSQL_OPT_CONNECT_TIMEOUT, (char*)&options.timeout);
+				if (options.read_timeout > 0) mysql_options(my_conn, MYSQL_OPT_READ_TIMEOUT, &options.read_timeout);
+				if (options.write_timeout > 0) mysql_options(my_conn, MYSQL_OPT_WRITE_TIMEOUT, &options.write_timeout);
 
 				bool ssl_enforce = options.ssl_enforce;
 				mysql_options(my_conn, MYSQL_OPT_SSL_ENFORCE, &ssl_enforce);
@@ -1285,7 +1304,7 @@ namespace daotk {
 					throw std::bad_alloc();
 
 				if (mysql_stmt_prepare(stmt.get(), query.c_str(), query.size()))
-					throw std::runtime_error(std::string("Failed to prepare stmt: ") + mysql_stmt_error(stmt.get()));
+					throw prepare_error(mysql_stmt_errno(stmt.get()), mysql_stmt_error(stmt.get()));
 
 				auto param_count = mysql_stmt_param_count(stmt.get());
 				param_binds = mysql_bind_set(param_count);

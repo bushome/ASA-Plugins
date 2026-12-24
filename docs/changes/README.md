@@ -11,6 +11,7 @@ New changes get a page here when they are added. The [2.0 consolidated changelog
 - [Amount overflow and `MaxAmountPerCommand`](arkshop-amount-limits.md)
 - [Config reload, startup and unload](arkshop-config-and-startup.md)
 - [Points, kit data and trades in the database](arkshop-database-and-trades.md)
+- [Database outages (2.1)](arkshop-database-outages.md)
 - [Explorer notes from items and kits](arkshop-explorer-notes.md)
 - [Sell entries that give items or run commands](arkshop-sell-rewards.md)
 - [Empty kits and Gacha resources](arkshop-kits-and-gacha.md)

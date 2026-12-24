@@ -7,8 +7,11 @@
 #pragma warning(pop)
 
 #include "IDatabase.h"
+#include "MysqlOutage.h"
 
+#include <atomic>
 #include <limits>
+#include <sstream>
 
 /**
  * \brief MySQL / MariaDB backend.
@@ -16,6 +19,7 @@
  * Every value goes to the server as a bound parameter of a prepared statement, never as text in the
  * query, so nothing needs escaping. Only the table names (from the config) are part of the query text.
  * Statements are prepared per call: no cached statement can go stale when the connection reconnects.
+ * While the server can't be reached every call fails at once (see MysqlOutage.h).
  */
 class MySql : public IDatabase
 {
@@ -29,81 +33,68 @@ public:
 		: table_players_(move(table_players)), table_log_(move(table_log))
 	{
 		// For the log. Never add the password
-		const std::string target = fmt::format("MySQL/MariaDB database '{}' on {}:{}", db_name, server, port);
+		target_ = fmt::format("MySQL/MariaDB database '{}' on {}:{}", db_name, server, port);
 
-		try
+		options_.server = move(server);
+		options_.username = move(username);
+		options_.password = move(password);
+		options_.dbname = move(db_name);
+		options_.autoreconnect = true;
+		options_.port = port;
+		// MariaDB Connector/C: "enforce" asks for TLS, but only fails without it when the certificate
+		// must be verified. ssl_verify alone also turns TLS on.
+		options_.ssl_enforce = ssl || ssl_verify;
+		options_.ssl_verify_server_cert = ssl_verify;
+		ArkShop::MysqlOutage::UseShortTimeouts(options_);
+		transferOptions_ = options_;
+		// A reconnect during a trade would lose the transaction and could leave a later update in autocommit.
+		transferOptions_.autoreconnect = false;
+		outage_.Configure(options_, target_);
+
+		std::string error;
+		switch (Open(setup_seconds_at_start, error))
 		{
-			daotk::mysql::connect_options options;
-			options.server = move(server);
-			options.username = move(username);
-			options.password = move(password);
-			options.dbname = move(db_name);
-			options.autoreconnect = true;
-			options.timeout = 30;
-			options.port = port;
-			// MariaDB Connector/C: "enforce" asks for TLS, but only fails without it when the certificate
-			// must be verified. ssl_verify alone also turns TLS on.
-			options.ssl_enforce = ssl || ssl_verify;
-			options.ssl_verify_server_cert = ssl_verify;
-			transferOptions_ = options;
-			// A reconnect during a trade would lose the transaction and could leave a later update in autocommit.
-			transferOptions_.autoreconnect = false;
-
-			bool result = db_.open(options);
-			if (!result)
-			{
-				Log::GetLog()->critical("Failed to connect to {}: {}. Check the Mysql settings in config.json.", target, db_.open_error());
-				if (ssl_verify)
-				{
-					Log::GetLog()->critical("MysqlSSLVerify is on: the server must support TLS and its certificate must be trusted by this machine.");
-				}
-				return;
-			}
-
-			db_.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
-				"Id INT NOT NULL AUTO_INCREMENT,"
-				"EosId VARCHAR(50) NOT NULL,"
-				"Kits LONGTEXT NOT NULL,"
-				"Points INT DEFAULT 0,"
-				"TotalSpent INT DEFAULT 0,"
-				"PRIMARY KEY(Id),"
-				"UNIQUE INDEX EosId_UNIQUE (EosId ASC)) ENGINE=InnoDB;", table_players_));
-
-			db_.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
-				"Id INT NOT NULL AUTO_INCREMENT,"
-				"EosId VARCHAR(50) NOT NULL,"
-				"ItemName VARCHAR(255) NOT NULL,"
-				"ItemAmount INT DEFAULT 1,"
-				"TotalPrice INT DEFAULT 0,"
-				"ServersId VARCHAR(100) NOT NULL DEFAULT '',"
-				"BuyerDate DATETIME DEFAULT CURRENT_TIMESTAMP,"
-				"PRIMARY KEY(Id),"
-				"INDEX idx_eosid (EosId ASC));", table_log_));
-
-			try
-			{
-				db_.query(fmt::format("SELECT EosId FROM {} LIMIT 0;", table_players_));
-			}
-			catch (const std::exception& exception)
-			{
-				Log::GetLog()->critical("Table '{}' in {} can't be used by ArkShop for ASA: {}. ArkShop for ASE uses the same table "
-					"name: give each game its own database, or set another MysqlPlayersTable in config.json.",
-					table_players_, target, exception.what());
-				return;
-			}
-
-			Log::GetLog()->info("Using {}, table '{}'", target, table_players_);
-			ready_ = true;
-		}
-		catch (const std::exception& exception)
-		{
-			Log::GetLog()->critical("Failed to create the tables in {}: {}", target, exception.what());
+		case OpenResult::Ready:
+			break;
+		case OpenResult::Unreachable:
+			outage_.Begin(error + ". Check the Mysql settings in config.json if this doesn't pass");
+			if (ssl_verify)
+				Log::GetLog()->error("MysqlSSLVerify is on: the server must support TLS and its certificate must be trusted by this machine.");
+			break;
+		case OpenResult::Unusable:
+			usable_ = false;
+			break;
 		}
 	}
 
 	bool IsReady() const override
 	{
-		return ready_;
+		return usable_;
+	}
+
+	bool IsAvailable() const override
+	{
+		return usable_ && !outage_.Active();
+	}
+
+	bool Poll() override
+	{
+		if (!usable_ || !outage_.Answered())
+			return false;
+
+		std::string error;
+		switch (Open(ArkShop::MysqlOutage::timeout_seconds, error))
+		{
+		case OpenResult::Ready:
+			outage_.End();
+			return true;
+		case OpenResult::Unreachable:
+			outage_.Again(error);
+			return false;
+		default:
+			usable_ = false; // logged; only a change in the database or the config helps
+			return false;
+		}
 	}
 
 	bool TryAddNewPlayer(const FString& eos_id) override
@@ -115,7 +106,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
@@ -130,7 +121,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
@@ -150,7 +141,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return std::nullopt;
 		}
 	}
@@ -164,7 +155,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
@@ -178,7 +169,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
@@ -193,7 +184,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return 0;
 		}
 	}
@@ -207,7 +198,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
@@ -225,7 +216,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
@@ -250,7 +241,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
@@ -263,8 +254,13 @@ public:
 		std::lock_guard lock(transferMutex_);
 		try
 		{
+			if (!IsAvailable())
+				throw ArkShop::DatabaseUnavailable();
 			if (!transferDb_.get_raw_connection() && !transferDb_.open(transferOptions_))
-				throw std::runtime_error("couldn't open the trade database connection");
+			{
+				outage_.Begin(transferDb_.open_error());
+				throw ArkShop::DatabaseUnavailable();
+			}
 
 			transferDb_.query("START TRANSACTION");
 			const auto senderId = sender.ToString();
@@ -304,9 +300,18 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
+			unsigned int code = 0;
+			if (const auto* failed = dynamic_cast<const QueryError*>(&exception))
+				code = failed->code;
+			else if (const auto* prepare = dynamic_cast<const daotk::mysql::prepare_error*>(&exception))
+				code = prepare->error_number();
+			else if (const auto* query = dynamic_cast<const daotk::mysql::mysql_exception*>(&exception))
+				code = query->error_number();
 			// Closing rolls back an open transaction and lets the next trade open a fresh session.
 			transferDb_.close();
-			Log::GetLog()->error("ArkShop trade database error: {}", exception.what());
+			Log::GetLog()->error("ArkShop trade of {} points from {} to {} failed: {}", amount, sender.ToString(), recipient.ToString(), exception.what());
+			if (ArkShop::MysqlOutage::IsConnectionError(code))
+				outage_.Begin(exception.what());
 			return TransferResult::Failed;
 		}
 	}
@@ -326,7 +331,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
@@ -342,7 +347,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return 0;
 		}
 	}
@@ -356,7 +361,7 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
@@ -371,12 +376,122 @@ public:
 		}
 		catch (const std::exception& exception)
 		{
-			Log::GetLog()->error("({} {}) Unexpected DB error {}", __FILE__, __FUNCTION__, exception.what());
+			LogError(__FUNCTION__, exception);
 			return false;
 		}
 	}
 
 private:
+	enum class OpenResult { Ready, Unreachable, Unusable };
+
+	// How long creating the tables may take when the server starts; nobody is playing yet.
+	static constexpr unsigned int setup_seconds_at_start = 60;
+
+	/**
+	 * \brief Creates the tables if needed, then opens the connection the queries use.
+	 */
+	OpenResult Open(unsigned int setup_seconds, std::string& error)
+	{
+		db_.close(); // before open(), which would wait for an answer on the old connection first
+		{
+			daotk::mysql::connection setup;
+			auto options = options_;
+			options.autoreconnect = false;
+			options.read_timeout = setup_seconds;
+			options.init_command.clear();
+			if (!setup.open(options))
+			{
+				error = setup.open_error();
+				return OpenResult::Unreachable;
+			}
+
+			try
+			{
+				if (!SetupTables(setup))
+					return OpenResult::Unusable;
+			}
+			catch (const std::exception& exception)
+			{
+				error = exception.what();
+				if (ArkShop::MysqlOutage::IsConnectionError(setup.error_code()))
+					return OpenResult::Unreachable;
+
+				Log::GetLog()->critical("Failed to create the tables in {}: {}", target_, error);
+				return OpenResult::Unusable;
+			}
+		}
+
+		if (!db_.open(options_))
+		{
+			error = db_.open_error();
+			return OpenResult::Unreachable;
+		}
+
+		Log::GetLog()->info("Using {}, table '{}'", target_, table_players_);
+		return OpenResult::Ready;
+	}
+
+	// False, with the reason in the log, if the players table can't be used.
+	bool SetupTables(daotk::mysql::connection& db)
+	{
+		db.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
+			"Id INT NOT NULL AUTO_INCREMENT,"
+			"EosId VARCHAR(50) NOT NULL,"
+			"Kits LONGTEXT NOT NULL,"
+			"Points INT DEFAULT 0,"
+			"TotalSpent INT DEFAULT 0,"
+			"PRIMARY KEY(Id),"
+			"UNIQUE INDEX EosId_UNIQUE (EosId ASC)) ENGINE=InnoDB;", table_players_));
+
+		db.query(fmt::format("CREATE TABLE IF NOT EXISTS {} ("
+			"Id INT NOT NULL AUTO_INCREMENT,"
+			"EosId VARCHAR(50) NOT NULL,"
+			"ItemName VARCHAR(255) NOT NULL,"
+			"ItemAmount INT DEFAULT 1,"
+			"TotalPrice INT DEFAULT 0,"
+			"ServersId VARCHAR(100) NOT NULL DEFAULT '',"
+			"BuyerDate DATETIME DEFAULT CURRENT_TIMESTAMP,"
+			"PRIMARY KEY(Id),"
+			"INDEX idx_eosid (EosId ASC));", table_log_));
+
+		try
+		{
+			db.query(fmt::format("SELECT EosId FROM {} LIMIT 0;", table_players_));
+		}
+		catch (const std::exception& exception)
+		{
+			if (ArkShop::MysqlOutage::IsConnectionError(db.error_code()))
+				throw;
+			Log::GetLog()->critical("Table '{}' in {} can't be used by ArkShop for ASA: {}. ArkShop for ASE uses the same table "
+				"name: give each game its own database, or set another MysqlPlayersTable in config.json.",
+				table_players_, target_, exception.what());
+			return false;
+		}
+		return true;
+	}
+
+	// An outage is logged once, when it starts, not for every query it stops.
+	static void LogError(const char* function, const std::exception& exception)
+	{
+		if (dynamic_cast<const ArkShop::DatabaseUnavailable*>(&exception) == nullptr)
+			Log::GetLog()->error("(MySQL {}) Unexpected DB error {}", function, exception.what());
+	}
+
+	// A statement the server received and that failed. Preparing one throws daotk::mysql::prepare_error.
+	struct QueryError : std::runtime_error
+	{
+		QueryError(unsigned int code, const char* message) : std::runtime_error(message), code(code) {}
+		unsigned int code;
+	};
+
+	template <typename T>
+	static std::string Shown(const T& value)
+	{
+		std::ostringstream text;
+		text << value;
+		return text.str().size() > 100 ? text.str().substr(0, 100) + "..." : text.str();
+	}
+
 	/**
 	 * \brief Prepares and runs a statement with the given values bound to its '?' placeholders.
 	 *
@@ -386,7 +501,30 @@ private:
 	template <typename... Args>
 	unsigned long long Execute(const std::string& sql, const Args&... args)
 	{
-		return ExecuteOn(db_, sql, args...);
+		if (!IsAvailable())
+			throw ArkShop::DatabaseUnavailable();
+
+		try
+		{
+			return ExecuteOn(db_, sql, args...);
+		}
+		catch (const QueryError& exception)
+		{
+			if (ArkShop::MysqlOutage::IsConnectionError(exception.code))
+			{
+				std::string values;
+				((values += (values.empty() ? "" : ", ") + Shown(args)), ...);
+				Log::GetLog()->error("The connection was lost during a change; it may or may not have been saved: {} [{}]", sql, values);
+				outage_.Begin(exception.what());
+			}
+			throw;
+		}
+		catch (const daotk::mysql::prepare_error& exception)
+		{
+			if (ArkShop::MysqlOutage::IsConnectionError(exception.error_number()))
+				outage_.Begin(exception.what()); // nothing was changed
+			throw;
+		}
 	}
 
 	template <typename... Args>
@@ -397,7 +535,7 @@ private:
 			stmt.bind_param(args...);
 
 		if (!stmt.execute())
-			throw std::runtime_error(stmt.error_message());
+			throw QueryError(stmt.error_code(), stmt.error_message());
 
 		return stmt.affected_rows();
 	}
@@ -410,7 +548,25 @@ private:
 	template <typename T, typename... Args>
 	bool QueryValue(T& out, const std::string& sql, const Args&... args)
 	{
-		return QueryValueOn(db_, out, sql, args...);
+		if (!IsAvailable())
+			throw ArkShop::DatabaseUnavailable();
+
+		try
+		{
+			return QueryValueOn(db_, out, sql, args...);
+		}
+		catch (const QueryError& exception)
+		{
+			if (ArkShop::MysqlOutage::IsConnectionError(exception.code))
+				outage_.Begin(exception.what());
+			throw;
+		}
+		catch (const daotk::mysql::prepare_error& exception)
+		{
+			if (ArkShop::MysqlOutage::IsConnectionError(exception.error_number()))
+				outage_.Begin(exception.what());
+			throw;
+		}
 	}
 
 	template <typename T, typename... Args>
@@ -421,7 +577,7 @@ private:
 			stmt.bind_param(args...);
 
 		if (!stmt.execute())
-			throw std::runtime_error(stmt.error_message());
+			throw QueryError(stmt.error_code(), stmt.error_message());
 
 		T value{};
 		stmt.bind_result(value);
@@ -429,7 +585,7 @@ private:
 		if (!stmt.fetch())
 		{
 			if (stmt.error_code() != 0)
-				throw std::runtime_error(stmt.error_message());
+				throw QueryError(stmt.error_code(), stmt.error_message());
 
 			return false; // no row
 		}
@@ -442,7 +598,10 @@ private:
 	daotk::mysql::connect_options transferOptions_;
 	daotk::mysql::connection transferDb_;
 	std::mutex transferMutex_;
-	bool ready_ = false;
+	daotk::mysql::connect_options options_;
+	std::string target_;
+	std::atomic<bool> usable_{ true };
 	std::string table_players_;
 	std::string table_log_;
+	ArkShop::MysqlOutage outage_; // last member: its thread ends before the rest is destroyed
 };

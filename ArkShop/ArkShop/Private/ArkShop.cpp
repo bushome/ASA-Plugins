@@ -644,24 +644,11 @@ bool ArkShop::ShouldPreventStoreUse(AShooterPlayerController* player_controller)
 	return preventBuying;
 }
 
-bool Hook_AShooterGameMode_HandleNewPlayer(AShooterGameMode* _this, AShooterPlayerController* new_player,
-	UPrimalPlayerData* player_data, AShooterCharacter* player_character,
-	bool is_from_login)
+// Adds the player to the database and starts their timed points reward. Never throws.
+static void RegisterLogin(const FString& eos_id)
 {
-	if (!ArkShop::Registrations::IsActive() || !new_player)
-		return AShooterGameMode_HandleNewPlayer_original(_this, new_player, player_data, player_character, is_from_login);
-
-	const FString& eos_id = AsaApi::IApiUtils::GetEOSIDFromController(new_player);
-
-	if (!ArkShop::DBHelper::IsPlayerExists(eos_id))
-	{
-		const bool is_added = ArkShop::database->TryAddNewPlayer(eos_id);
-		if (!is_added)
-		{
-			return AShooterGameMode_HandleNewPlayer_original(_this, new_player, player_data, player_character,
-				is_from_login);
-		}
-	}
+	if (!ArkShop::DBHelper::IsPlayerExists(eos_id) && !ArkShop::database->TryAddNewPlayer(eos_id))
+		return;
 
 	// A missing or mistyped TimedPointsReward setting used to throw here, inside the login hook.
 	// The const lookups below also no longer insert empty keys into the live config.
@@ -718,8 +705,50 @@ bool Hook_AShooterGameMode_HandleNewPlayer(AShooterGameMode* _this, AShooterPlay
 	{
 		Log::GetLog()->error("({} {}) Couldn't start the timed points reward for {}: {}", __FILE__, __FUNCTION__, eos_id.ToString(), exception.what());
 	}
+}
+
+bool Hook_AShooterGameMode_HandleNewPlayer(AShooterGameMode* _this, AShooterPlayerController* new_player,
+	UPrimalPlayerData* player_data, AShooterCharacter* player_character,
+	bool is_from_login)
+{
+	try
+	{
+		if (ArkShop::Registrations::IsActive() && new_player)
+			RegisterLogin(AsaApi::IApiUtils::GetEOSIDFromController(new_player));
+	}
+	catch (...)
+	{
+		Log::GetLog()->error("ArkShop couldn't register a player at login");
+	}
 
 	return AShooterGameMode_HandleNewPlayer_original(_this, new_player, player_data, player_character, is_from_login);
+}
+
+// Once a second. After an outage, players who came in without the database are registered now.
+static void PollDatabase()
+{
+	if (!ArkShop::database || !ArkShop::database->Poll())
+		return;
+
+	auto* world = AsaApi::GetApiUtils().GetWorld();
+	if (!world)
+		return;
+
+	const bool ui_loaded = AsaApi::Tools::IsPluginLoaded("ArkShopUI");
+	for (auto controller : world->PlayerControllerListField())
+	{
+		auto* player = static_cast<AShooterPlayerController*>(controller.Get());
+		if (!player || !player->GetPlayerCharacter())
+			continue;
+
+		const FString eos_id = AsaApi::IApiUtils::GetEOSIDFromController(player);
+		if (eos_id.IsEmpty())
+			continue;
+
+		RegisterLogin(eos_id);
+		if (ui_loaded)
+			ArkShopUI::UpdatePoints(eos_id, ArkShop::Points::GetPoints(eos_id));
+	}
 }
 
 void Hook_AShooterGameMode_Logout(AShooterGameMode* _this, AController* exiting)
@@ -1055,7 +1084,17 @@ bool ArkShop::IsStoreEnabled(AShooterPlayerController* player_controller)
 		AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *closed_store_reason);
 		return false;
 	}
-	return true;
+	return IsDatabaseAvailable(player_controller);
+}
+
+bool ArkShop::IsDatabaseAvailable(AShooterPlayerController* player_controller)
+{
+	if (database && database->IsAvailable())
+		return true;
+
+	AsaApi::GetApiUtils().SendChatMessage(player_controller, GetText("Sender"), *GetText("DatabaseUnavailable",
+		"<RichColor Color=\"1, 0, 0, 1\">The shop can't reach its database right now. Please try again later.</>"));
+	return false;
 }
 
 void ArkShop::ToogleStore(bool enabled, const FString& reason)
@@ -1178,7 +1217,7 @@ void Load()
 	}
 
 	if (!ArkShop::database || !ArkShop::database->IsReady())
-		throw std::runtime_error("ArkShop database is unavailable. Check the database settings, then reload the plugin or restart the server.");
+		throw std::runtime_error("The ArkShop database can't be used (see above). Correct it, then reload the plugin or restart the server.");
 
 	const auto discord_config = ArkShop::config.value("General", nlohmann::json::object()).value("Discord", nlohmann::json::object());
 
@@ -1205,6 +1244,7 @@ void Load()
 	ArkShop::Registrations::Rcon("ArkShop.Reload", ArkShop::Guard::Wrap<&ReloadConfigRcon>);
 
 	ArkShop::TimedRewards::Init();
+	ArkShop::Registrations::Timer("ArkShop.Database", &PollDatabase);
 
 	// Registered last: only a fully loaded plugin should have a messaging manager
 	AsaApi::GetApiUtils().SetMessagingManager<AsaApiUtilsMessagingManager>();
