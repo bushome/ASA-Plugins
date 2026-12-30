@@ -22,4 +22,4 @@ The callback flag fix can't be shown on demand (the old behaviour depended on un
 
 A group named `O'Test` works on MySQL. A new group name with `,` or `;` is refused with a message. Regression on SQLite: `ListGroups`, admin auto-add and ArkShop permission checks. Tribe groups in `/groups` weren't tested, because the test cluster doesn't use tribe permissions. See [TESTING.md](../../TESTING.md#permissions).
 
-The callback error handling (2.1) was run on Linux on 24 December 2026 with the plugin's own code and callbacks that throw: the other callbacks still count, each error is logged once, and removing after a stop is safe. ASE has the same code since 3.0. Not built with Visual Studio or run in game yet.
+The callback error handling (2.1) was run on Linux on 24 December 2026 with the plugin's own code and callbacks that throw: the other callbacks still count, each error is logged once, and removing after a stop is safe. ASE has the same code since 3.0. Permissions 2.1 has run on the test server and the live ASA cluster since 29 December 2026 without errors; a callback that throws was not provoked there.
