@@ -4,16 +4,18 @@ ArkShop and Permissions for **ARK: Survival Ascended**, maintained in this repos
 
 This is an independently maintained fork of [ArkServerApi/ASA-Plugins](https://github.com/ArkServerApi/ASA-Plugins). It is not affiliated with the ArkServerApi team, and the changes in it are maintained here, separately from the upstream project. The plugins are built against the [AsaApi fork](https://github.com/bushome/AsaApi), whose releases include this Permissions build. The repository also carries the AdminPermissions and BabyStasisFix plugins from upstream.
 
-| Plugin | Latest published release | 2.0 maintenance highlights |
+| Plugin | Latest published release | Highlights |
 |---|---|---|
-| ArkShop | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v2.0) | Point and transaction safety; sale rollback and reward options; kit and timed-point safeguards; config validation; modernized database libraries |
-| Permissions | [2.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v2.0) | RAII resource ownership; cluster synchronization and first-login fixes; automatic MariaDB recovery and administrator notices; SQLite durability |
+| ArkShop | [2.1](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v2.1) | A database that doesn't answer no longer holds up the map; point and transaction safety; sale rollback and reward options; kit and timed-point safeguards; config validation; modernized database libraries |
+| Permissions | [2.1](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v2.1) | Errors in other plugins' callbacks are contained; RAII resource ownership; cluster synchronization and first-login fixes; automatic MariaDB recovery and administrator notices; SQLite durability |
 
-**ArkShop 2.0 and Permissions 2.0 are available now.** Both are independent maintenance milestones consolidating the reliability, database, compatibility and functionality improvements documented below. The published packages include server-ready DLLs and configurations with matching 2.0 manifests (DLL file version 2.0.0.0). Existing configurations and databases remain compatible with the preceding fork releases; retain your configuration and back up your databases when upgrading.
+**ArkShop 2.1 and Permissions 2.1 are available now.** They include everything in the 2.0 milestones. Existing configurations and databases stay compatible with the preceding fork releases; keep your configuration and back up your databases when upgrading.
 
 See the [consolidated 2.0 changelog](docs/changes/asa-plugins-2.0.md), [testing records](TESTING.md), and the [2.0 build source](https://github.com/bushome/ASA-Plugins/tree/78a8f0a8bf2c83efafc4ed049ab3ab977979ba64).
 
-## Changes
+## Changes from ArkShop 1.81 and Permissions 1.2
+
+These are the original versions this fork started from.
 
 Each change has its own page in [docs/changes](docs/changes/README.md) with the problem, the change and the test results.
 
@@ -24,7 +26,6 @@ Each change has its own page in [docs/changes](docs/changes/README.md) with the 
 - Amounts that overflowed in `/buy`, `/buykit` and `/sell` are refused; new `MaxAmountPerCommand` limit (default 1000). [Details](docs/changes/arkshop-amount-limits.md)
 - A failed reload keeps the old config; startup failures no longer crash the server or leave commands and hooks behind; export ordinals pinned to the official release. [Details](docs/changes/arkshop-config-and-startup.md)
 - Points only taken when the balance covers them, bound MySQL parameters, unreadable kit data never saved, trades in one transaction, balances kept in range; MariaDB Connector/C 3.4.11 and SQLite 3.54.1. [Details](docs/changes/arkshop-database-and-trades.md)
-
 - A MySQL or MariaDB server that stops answering no longer holds up the map; the shop pauses and carries on by itself, also when the database is down at the start (2.1). [Details](docs/changes/arkshop-database-outages.md)
 - Stacked timed point rewards are checked for overflow; a kit purchase is refused before charging points if the kit-use total would exceed capacity. [Details](docs/changes/arkshop-timed-rewards-and-kit-capacity.md)
 

@@ -2,7 +2,7 @@
 
 Each change made in this fork to **ArkShop** and **Permissions** has a page here: the problem, what changed, what it means for server owners, and how it was tested. The repository [README](../../README.md) lists them in short; [TESTING.md](../../TESTING.md) has the test environment and the full results.
 
-The latest published releases are [ArkShop 1.83](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v1.83) and [Permissions 1.22.0](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v1.22.0), both dated 17 December 2026. The historical labels “after 1.82” and “after 1.21” refer to follow-up work included in these releases; see the individual test records for any remaining verification.
+The latest published releases are [ArkShop 2.1](https://github.com/bushome/ASA-Plugins/releases/tag/ArkShop-v2.1) and [Permissions 2.1](https://github.com/bushome/ASA-Plugins/releases/tag/Permissions-v2.1). The changes are measured against the original ArkShop 1.81 and Permissions 1.2. Version labels such as "after 1.82" and "after 1.21" on the pages refer to earlier releases of this fork.
 
 New changes get a page here when they are added. The [2.0 consolidated changelog](asa-plugins-2.0.md) collects the independently maintained ArkShop and Permissions baseline, installation notes and final release checks.
 
